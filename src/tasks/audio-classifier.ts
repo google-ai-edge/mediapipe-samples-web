@@ -283,11 +283,7 @@ export async function setupAudioClassifier(container: HTMLElement) {
       'https://huggingface.co/litert-community/MediaPipe-AudioClassifier-YAMNet/resolve/main/yamnet.tflite',
     workerFactory: () =>
       new Worker(new URL('../workers/audio-classifier.worker.ts', import.meta.url), { type: 'module' }),
-    // Default to CPU: @mediapipe/tasks-audio@1.3.0's AudioTaskRunner passes
-    // `canvas = null`, so GPU initialization for AudioClassifier fails in
-    // kGpuService (emscripten_webgl_create_context() error 0) before falling
-    // back to CPU until fixed upstream. Users can still pick GPU in the UI.
-    defaultDelegate: 'CPU',
+    defaultDelegate: 'GPU',
   });
 
   await activeTask.initialize();
