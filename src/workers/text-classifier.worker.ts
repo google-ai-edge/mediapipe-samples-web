@@ -25,7 +25,7 @@ class TextClassifierWorker extends BaseWorker<TextClassifier> {
     this.taskInstance = await TextClassifier.createFromOptions(text, {
       baseOptions: {
         modelAssetBuffer: new Uint8Array(modelBuffer),
-        delegate: this.currentOptions.delegate === 'GPU' ? 'GPU' : 'CPU',
+        delegate: 'CPU',
       },
       maxResults: this.currentOptions.maxResults || 3,
       scoreThreshold: this.currentOptions.scoreThreshold || 0,

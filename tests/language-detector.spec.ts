@@ -34,6 +34,11 @@ test.describe('Language Detector Task', () => {
   });
 
   test('should detect language of text', async ({ page }) => {
+    const delegateSelect = page.locator('#delegate-select');
+    await expect(delegateSelect).toBeDisabled();
+    await expect(delegateSelect).toHaveValue('CPU');
+    await expect(delegateSelect.locator('option')).toHaveCount(1);
+
     const detectBtn = page.locator('#detect-btn');
     await expect(detectBtn).toBeEnabled();
 
