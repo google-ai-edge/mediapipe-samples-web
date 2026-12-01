@@ -85,39 +85,6 @@ class DecisionMakerWorker extends BaseWorker<DecisionMaker> {
       // EmbeddingEngine creation fail on WebGPU for the EmbeddingGemma-2 models.
       maxNumTokens: 256,
     });
-
-    // Serialize all asyncify Wasm calls through a per-module promise queue so
-    // concurrent evaluate/prewarm calls never re-enter a suspended Wasm stack
-    // while holding absl::Mutex.
-    const wasmMod =
-      (this.taskInstance as any)?.j?.h ?? (this.taskInstance as any)?.o?.h ?? (this.taskInstance as any)?.i?.h;
-    if (wasmMod) {
-      if (!wasmMod._callQueue) wasmMod._callQueue = Promise.resolve();
-      for (const fn of [
-        'evaluateBoolean',
-        'evaluateChoice',
-        'evaluateScore',
-        'evaluateSchema',
-        'prewarmSchema',
-        'evaluateContextBoolean',
-        'evaluateContextChoice',
-        'evaluateContextScore',
-        'evaluateContextSchema',
-      ]) {
-        if (typeof wasmMod[fn] === 'function' && !wasmMod[fn]._promised) {
-          const orig = wasmMod[fn].bind(wasmMod);
-          wasmMod[fn] = (...args: any[]) => {
-            const next = wasmMod._callQueue.then(() => Promise.resolve(orig(...args)));
-            wasmMod._callQueue = next.then(
-              () => {},
-              () => {}
-            );
-            return next;
-          };
-          wasmMod[fn]._promised = true;
-        }
-      }
-    }
   }
 
   /**
