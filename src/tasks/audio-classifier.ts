@@ -73,13 +73,6 @@ class AudioClassifierTask extends BaseAudioTask {
       this.worker?.postMessage({ type: 'SET_OPTIONS', scoreThreshold: this.scoreThreshold });
     });
 
-    // Delegate override default to GPU
-    const delegateSelect = document.getElementById('delegate-select') as HTMLSelectElement;
-    if (delegateSelect) {
-      delegateSelect.value = 'GPU';
-    }
-    this.currentDelegate = 'GPU';
-
     this.models = {
       yamnet: 'https://huggingface.co/litert-community/MediaPipe-AudioClassifier-YAMNet/resolve/main/yamnet.tflite',
     };
@@ -121,8 +114,8 @@ class AudioClassifierTask extends BaseAudioTask {
     }
   }
 
-  protected override handleInitDone() {
-    super.handleInitDone();
+  protected override handleInitDone(data?: any) {
+    super.handleInitDone(data);
     const recBtn = document.getElementById('recordButton') as HTMLButtonElement;
     if (recBtn) recBtn.disabled = false;
   }
@@ -290,7 +283,11 @@ export async function setupAudioClassifier(container: HTMLElement) {
       'https://huggingface.co/litert-community/MediaPipe-AudioClassifier-YAMNet/resolve/main/yamnet.tflite',
     workerFactory: () =>
       new Worker(new URL('../workers/audio-classifier.worker.ts', import.meta.url), { type: 'module' }),
-    defaultDelegate: 'GPU',
+    // Default to CPU: @mediapipe/tasks-audio@1.3.0's AudioTaskRunner passes
+    // `canvas = null`, so GPU initialization for AudioClassifier fails in
+    // kGpuService (emscripten_webgl_create_context() error 0) before falling
+    // back to CPU until fixed upstream. Users can still pick GPU in the UI.
+    defaultDelegate: 'CPU',
   });
 
   await activeTask.initialize();

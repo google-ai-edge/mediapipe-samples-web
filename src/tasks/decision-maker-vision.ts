@@ -1224,6 +1224,7 @@ export class DecisionVisionPlayground {
         if (imageBytes.byteLength === 0) return null;
         const spatial = this.analyzeSpatialFraming(this.encodeCanvas);
         const msg = await this.ask!({ imageBytes }, 'schema', this.buildPassportSchema());
+        if (msg?.type === 'CANCELLED') return null;
         if (msg?.type === 'DECIDE_RESULT' && msg.result) {
           const parsed = this.parseSchemaResultToRawVision(msg.result, fallback);
           return {

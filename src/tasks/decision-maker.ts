@@ -174,6 +174,7 @@ class DecisionMakerTask {
   }
 
   cleanup() {
+    this.textPlayground?.cleanup();
     this.visionPlayground?.cleanup();
     this.inferenceTimer.cleanup();
     // The worker and model stay loaded in decisionRuntime for the next page.

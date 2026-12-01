@@ -69,9 +69,12 @@ export function mountDecisionModelPanel(
     (selection: ModelSelection) => {
       // With autoLoad: false, this is called when the user explicitly clicks the load button
       // or selects a file. We just update the state and call load().
-      if (selection.type === 'custom') decisionRuntime.selectFile(selection.file);
-      else decisionRuntime.select(selection.value);
-      decisionRuntime.load();
+      if (selection.type === 'custom') {
+        decisionRuntime.selectFile(selection.file);
+      } else {
+        decisionRuntime.select(selection.value);
+        decisionRuntime.load();
+      }
     },
     {
       autoLoad: false,

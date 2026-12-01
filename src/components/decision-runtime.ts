@@ -142,16 +142,19 @@ class DecisionRuntimeManager {
   }
 
   async load() {
+    const epoch = ++this.epoch;
     this.worker?.terminate();
     this.worker = undefined;
     this.ready = false;
     this.failed = false;
-    // Settle calls to the old worker so awaiting code unwinds.
-    for (const resolve of this.resolvers.values()) resolve({ type: 'ERROR', error: 'Model reloaded' });
+    // Settle in-flight calls to the old worker as cancelled (not errors) so
+    // awaiting callers unwind without surfacing a spurious error status.
+    const pendingResolvers = [...this.resolvers.values()];
     this.resolvers.clear();
-    const epoch = ++this.epoch;
+    for (const resolve of pendingResolvers) resolve({ type: 'CANCELLED', reason: 'Model reloaded' });
     this.loading = true;
     this.loadedLabel = null;
+    this.loadedValue = null;
     this.loadingLabel = this.currentLabel();
     this.loadingValue = this.customModel ? null : this.modelName;
     this.emit({ type: 'loading' });
@@ -176,9 +179,13 @@ class DecisionRuntimeManager {
     }
     if (epoch !== this.epoch) return;
 
-    this.worker = new Worker(new URL('../workers/decision-maker.worker.ts', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (event) => this.onWorkerMessage(event.data);
-    this.worker.postMessage({
+    const worker = new Worker(new URL('../workers/decision-maker.worker.ts', import.meta.url), { type: 'module' });
+    this.worker = worker;
+    worker.onmessage = (event) => {
+      if (epoch !== this.epoch || this.worker !== worker) return;
+      this.onWorkerMessage(event.data);
+    };
+    worker.postMessage({
       type: 'INIT',
       modelAssetPath: modelUrl,
       modelFile: this.customModel,
@@ -188,14 +195,23 @@ class DecisionRuntimeManager {
     });
   }
 
-  /** Runs one evaluation in the worker; resolves with the raw worker message. */
+  /**
+   * Runs one evaluation in the worker; resolves with the raw worker message, or
+   * `{ type: 'CANCELLED' }` when superseded by a model reload/switch.
+   */
   ask(input: string | { text?: string; imageBytes?: Uint8Array }, kind: DecisionKind, question: object): Promise<any> {
+    if (this.loading) return Promise.resolve({ type: 'CANCELLED', reason: 'Model reloading' });
     if (!this.worker || !this.ready) return Promise.resolve({ type: 'ERROR', error: 'Model not ready' });
     const id = ++this.requestId;
+    const askEpoch = this.epoch;
     const text = typeof input === 'string' ? input : (input.text ?? '');
     const imageBytes = typeof input === 'object' && input !== null ? input.imageBytes : undefined;
     return new Promise((resolve) => {
       this.resolvers.set(id, (msg: any) => {
+        if (msg?.type === 'CANCELLED' || askEpoch !== this.epoch) {
+          resolve({ type: 'CANCELLED', reason: msg?.reason ?? 'Model reloaded' });
+          return;
+        }
         // Every decision of the Decision Maker pages passes through here; expose it,
         // with the request it answers, for automated validation (see test-hooks.ts).
         publishTestResult('decision_runtime', () => ({
