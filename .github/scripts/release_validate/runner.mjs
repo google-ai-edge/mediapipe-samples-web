@@ -88,6 +88,37 @@ function isExternalConnectionError(text, url, appOrigin) {
   return /^Failed to load resource: net::ERR_/.test(text) && Boolean(url) && !url.startsWith(appOrigin);
 }
 
+/**
+ * Whether a failed request to the app's own origin is a benign `net::ERR_ABORTED`
+ * cancellation of an in-flight `.wasm` fetch caused by intentionally terminating
+ * a previous worker during a model switch/reload. Real network errors and HTTP
+ * 4xx/5xx responses still fail the case.
+ */
+function isBenignAbortedWasmRequest(url, errorText, appOrigin) {
+  if (!url || !url.startsWith(appOrigin) || errorText !== 'net::ERR_ABORTED') return false;
+  try {
+    const { pathname } = new URL(url);
+    return pathname.includes('/wasm/') && pathname.endsWith('.wasm');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a console error is the expected Emscripten WebGL context creation
+ * error logged by `@mediapipe/tasks-audio@1.3.0` when `AudioClassifier` tries
+ * GPU initialization before `BaseWorker` falls back to CPU. `AudioTaskRunner`
+ * currently passes `canvas = null`, so MediaPipe's `kGpuService` cannot create
+ * a WebGL context until fixed upstream. Only tolerated when the case actually
+ * completed via `FALLBACK_CPU`; genuine unexpected runtime/Wasm errors fail.
+ */
+function isExpectedAudioClassifierGpuFallbackError(text, testCase, runStatus) {
+  if (testCase?.task !== 'audio_classifier' || testCase?.delegate !== 'GPU' || runStatus !== 'FALLBACK_CPU') {
+    return false;
+  }
+  return /kGpuService/.test(text) && /emscripten_webgl_create_context\(\)/.test(text);
+}
+
 function httpGetStatus(url) {
   return new Promise((resolve) => {
     const req = http.get(url, (res) => {
@@ -499,10 +530,10 @@ async function waitForNoLoadInFlight(page, timeoutMs) {
  * Until that lookup is done the page looks idle although a load may be about
  * to start. Does not fail: a page that shows none of these signs is used as is.
  */
-async function waitForModelSelectorSettled(page, timeoutMs) {
+async function waitForModelSelectorSettled(page, timeoutMs, selectValue = null) {
   await waitForCondition(
     async () => {
-      const state = await readLoadState(page);
+      const state = await readLoadState(page, selectValue);
       if (!state) return false;
       return isLoadInFlight(state) || state.optionState === 'loaded' || !state.loadButtonShown || state.cacheHint !== '';
     },
@@ -544,6 +575,9 @@ async function selectDelegateAndLoadModel(page, targetDelegate, selectValue, tim
   const currentVal = await select.inputValue();
   if (currentVal !== selectValue) {
     await select.selectOption(selectValue);
+    // Let the selector finish its async cache lookup for the newly chosen model
+    // so a cached large model's auto-load does not race with clicking Load.
+    await waitForModelSelectorSettled(page, Math.min(timeoutMs, 30000), selectValue);
   }
 
   // Wait until the chosen option reports loaded OR an error status appears. A
@@ -637,8 +671,6 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
   const loadTimeoutMs = (testCase.largeModel ? 600000 : 120000) * timeoutScale;
   const infTimeoutMs = (testCase.largeModel ? 120000 : 60000) * timeoutScale;
 
-  // Reset previous workers / WebGL contexts cleanly while keeping CacheStorage.
-  await page.goto('about:blank');
   await page.goto(`${baseUrl}#/home`, { waitUntil: 'domcontentloaded' });
   await page.evaluate(() => {
     window.localStorage.removeItem('mediapipe-running-mode');
@@ -1484,7 +1516,9 @@ async function cmdRunDomain(args) {
       };
       const onReqFailed = (req) => {
         if (req.url().startsWith(preview.origin)) {
-          localNetErrors.push(`REQUEST_FAILED ${req.url()}`);
+          const errorText = req.failure()?.errorText || '';
+          if (isBenignAbortedWasmRequest(req.url(), errorText, preview.origin)) return;
+          localNetErrors.push(`REQUEST_FAILED ${req.url()}${errorText ? ` (${errorText})` : ''}`);
         }
       };
       const onResponse = (res) => {
@@ -1492,6 +1526,10 @@ async function cmdRunDomain(args) {
           localNetErrors.push(`HTTP_${res.status()} ${res.url()}`);
         }
       };
+
+      // Reset previous workers / WebGL contexts before attaching listeners so
+      // aborting a prior case's in-flight requests cannot leak into this case.
+      await page.goto('about:blank');
 
       page.on('pageerror', onPageError);
       page.on('console', onConsole);
@@ -1502,8 +1540,11 @@ async function cmdRunDomain(args) {
       const review = buildReviewData(testCase, reportDir);
       try {
         const res = await runSingleCheck(page, preview.baseUrl, testCase, { screenshotDir, timeoutScale });
-        if (pageErrors.length > 0 || consoleErrors.length > 0 || localNetErrors.length > 0) {
-          const combined = [...pageErrors, ...consoleErrors, ...localNetErrors].join(' | ');
+        const unexpectedConsoleErrors = consoleErrors.filter(
+          (text) => !isExpectedAudioClassifierGpuFallbackError(text, testCase, res.status)
+        );
+        if (pageErrors.length > 0 || unexpectedConsoleErrors.length > 0 || localNetErrors.length > 0) {
+          const combined = [...pageErrors, ...unexpectedConsoleErrors, ...localNetErrors].join(' | ');
           throw new Error(`Runtime errors detected: ${combined}`);
         }
         const verification = res.verification;
@@ -2055,6 +2096,60 @@ function selfTestVerifiers(allCases) {
   assert.equal(isExternalConnectionError('Failed to load resource: net::ERR_CONNECTION_CLOSED', `${origin}/wasm/vision.wasm`, origin), false);
   assert.equal(isExternalConnectionError('Failed to load resource: the server responded with a status of 404 (Not Found)', 'https://models.example/m.tflite', origin), false);
   assert.equal(isExternalConnectionError('Uncaught TypeError: x is not a function', 'https://fonts.example/a.js', origin), false);
+
+  // Only ERR_ABORTED cancellations of a local worker `.wasm` fetch are tolerated.
+  assert.equal(
+    isBenignAbortedWasmRequest(
+      `${origin}/mediapipe-samples-web/wasm/decision_wasm_module_internal.wasm?cb=123`,
+      'net::ERR_ABORTED',
+      origin
+    ),
+    true
+  );
+  assert.equal(
+    isBenignAbortedWasmRequest(
+      `${origin}/mediapipe-samples-web/wasm/decision_wasm_module_internal.wasm?cb=123`,
+      'net::ERR_CONNECTION_REFUSED',
+      origin
+    ),
+    false
+  );
+  assert.equal(
+    isBenignAbortedWasmRequest(`${origin}/mediapipe-samples-web/assets/index.js`, 'net::ERR_ABORTED', origin),
+    false
+  );
+  assert.equal(
+    isBenignAbortedWasmRequest('https://other.example/wasm/decision_wasm_module_internal.wasm', 'net::ERR_ABORTED', origin),
+    false
+  );
+
+  // Expected @mediapipe/tasks-audio@1.3.0 kGpuService/WebGL error during GPU->CPU fallback.
+  const audioGpuFallbackMsg =
+    'E0000 00:00:1700000000.000000 1 gl_graph_runner_internal.cc:255] StartGraph failed: INTERNAL: Service "kGpuService", required by node AudioClassifier was not provided and cannot be created: emscripten_webgl_create_context() returned error 0; StartRun failed';
+  assert.equal(
+    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'audio_classifier', delegate: 'GPU' }, 'FALLBACK_CPU'),
+    true
+  );
+  assert.equal(
+    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'audio_classifier', delegate: 'CPU' }, 'PASS'),
+    false
+  );
+  assert.equal(
+    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'audio_classifier', delegate: 'GPU' }, 'PASS'),
+    false
+  );
+  assert.equal(
+    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'object_detector', delegate: 'GPU' }, 'FALLBACK_CPU'),
+    false
+  );
+  assert.equal(
+    isExpectedAudioClassifierGpuFallbackError(
+      'RuntimeError: memory access out of bounds',
+      { task: 'audio_classifier', delegate: 'GPU' },
+      'FALLBACK_CPU'
+    ),
+    false
+  );
 
   // A case without an expectation is reported as unverified, never as verified.
   expectStatus('no expectation', null, { hook: detection('dog', 0.84, dogBox) }, VERIFICATION.UNVERIFIED);

@@ -421,6 +421,7 @@ export class ModelSelector {
         // if it is already on disk or fall back to the button + cache hint.
         this.statusPinned = false;
         this.autoLoadPending = true;
+        if (this.standardStatus) this.standardStatus.textContent = '';
         this.renderModelMarks();
         this.refreshCacheState();
       }
@@ -629,6 +630,7 @@ export class ModelSelector {
   }
 
   private emit(selection: ModelSelection) {
+    this.autoLoadPending = false;
     this.lastSelection = selection;
     this.selectionFixed = true;
     // Whatever was loaded before is replaced by this load; the task reports

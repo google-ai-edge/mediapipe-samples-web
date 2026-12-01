@@ -1799,6 +1799,9 @@ class DinoGameTask {
       }
       this.modelCalls++;
       const msg = await decisionRuntime.ask({ imageBytes }, 'choice', imageQuestion);
+      if (msg.type === 'CANCELLED') {
+        return { action: 'WAIT', reason: 'Model reloading...', target, sceneKey };
+      }
       if (msg.type !== 'DECIDE_RESULT') {
         return { action: 'WAIT', reason: `Model error: ${msg.error}`, target, sceneKey };
       }
@@ -1858,6 +1861,9 @@ class DinoGameTask {
     const prompt = describe(obs);
     this.modelCalls++;
     const msg = await decisionRuntime.ask(prompt, 'choice', DINO_TEXT_QUESTION);
+    if (msg.type === 'CANCELLED') {
+      return { action: 'WAIT', reason: 'Model reloading...', target, sceneKey, prompt };
+    }
     if (msg.type !== 'DECIDE_RESULT') {
       return { action: 'WAIT', reason: `Model error: ${msg.error}`, target, sceneKey, prompt };
     }

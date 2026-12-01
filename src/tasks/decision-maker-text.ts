@@ -1603,10 +1603,19 @@ export class DecisionTextPlayground {
     const wasReady = this.model.ready;
     const wasLoading = this.model.loading;
     this.model = { ...state };
+    if (!state.ready) {
+      window.clearTimeout(this.runTimer);
+      this.rerunQueued = false;
+    }
     if (state.loading && !wasLoading) this.clearResult();
     this.updateButton();
     this.refreshResultPane();
     if (state.ready && !wasReady) this.requestRun(0);
+  }
+
+  cleanup() {
+    window.clearTimeout(this.runTimer);
+    this.rerunQueued = false;
   }
 
   // ---------------------------------------------------------------------------
@@ -2221,7 +2230,10 @@ export class DecisionTextPlayground {
     this.onStatus('Evaluating...');
     try {
       const msg = await call();
-      if (msg.type !== 'DECIDE_RESULT') throw new Error(msg.error);
+      // Intentional cancellation (e.g. model switch/reload): unwind quietly so
+      // we never overwrite the new load's status line with a spurious error.
+      if (msg?.type === 'CANCELLED') return false;
+      if (msg?.type !== 'DECIDE_RESULT') throw new Error(msg?.error ?? 'Evaluation failed');
       this.lastInferenceMs = msg.inferenceTime;
       show(msg.result);
       this.onStatus('Done', msg.inferenceTime);
