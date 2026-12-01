@@ -269,14 +269,31 @@ async function probeChromeCapabilities(userDataDir) {
   return { ...(bestProbe || {}), headless: bestConfig.headless, launchArgs: bestConfig.args };
 }
 
-async function waitForCondition(fn, { timeoutMs = 60000, intervalMs = 250, description = 'condition' } = {}) {
+class FatalStatusError extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.name = 'FatalStatusError';
+  }
+}
+
+async function waitForCondition(
+  fn,
+  { timeoutMs = 60000, intervalMs = 250, description = 'condition', page = null } = {}
+) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
   while (Date.now() < deadline) {
     try {
+      if (page) {
+        const errMsg = await readStatusError(page);
+        if (errMsg) {
+          throw new FatalStatusError(`Page reported error while waiting for ${description}: ${errMsg}`);
+        }
+      }
       const value = await fn();
       if (value) return value;
     } catch (err) {
+      if (err instanceof FatalStatusError) throw err;
       lastError = err;
     }
     await new Promise((r) => setTimeout(r, intervalMs));
@@ -299,15 +316,23 @@ async function readDelegateValue(page, defaultVal) {
 }
 
 async function readStatusError(page) {
-  const status = await readText(page, '#status-message');
-  if (/^(Error|Failed|File Error)\b/i.test(status)) {
-    return status;
-  }
-  const timerStatus = await readText(page, '#inference-timer-status, .dt-pending-title');
-  if (/^(Error|Failed)\b/i.test(timerStatus)) {
-    return timerStatus;
-  }
-  return '';
+  return page
+    .evaluate(() => {
+      const clean = (el) => (el?.textContent || '').replace(/\s+/g, ' ').trim();
+      const statusEl = document.querySelector('#status-message');
+      const status = clean(statusEl);
+      if (status && (statusEl.classList.contains('status-error') || /^(Error|Failed|File Error)\b/i.test(status))) {
+        return status;
+      }
+      for (const el of document.querySelectorAll('#inference-timer-status, .dt-pending-title')) {
+        const text = clean(el);
+        if (/^(Error|Failed)\b/i.test(text)) {
+          return text;
+        }
+      }
+      return '';
+    })
+    .catch(() => '');
 }
 
 /**
@@ -331,7 +356,7 @@ async function waitForHookResult(page, task, { afterSeq = 0, matches = () => tru
       if (record.error) return record;
       return matches(record.payload || {}) ? record : false;
     },
-    { timeoutMs, description: description || `a ${task} result from the app` }
+    { page, timeoutMs, description: description || `a ${task} result from the app` }
   );
 }
 
@@ -344,7 +369,7 @@ async function runTextInputs(page, testCase, { inputs, button, results, matchesM
   const btn = page.locator(button);
   const runs = [];
   for (const input of inputs) {
-    await waitForCondition(async () => await btn.isEnabled(), { timeoutMs: 20000, description: `${button} enabled` });
+    await waitForCondition(async () => await btn.isEnabled(), { page, timeoutMs: 20000, description: `${button} enabled` });
     const seqBefore = await readHookSeq(page);
     await page.fill('#text-input', input.text);
     await btn.click();
@@ -356,13 +381,11 @@ async function runTextInputs(page, testCase, { inputs, button, results, matchesM
     });
     await waitForCondition(
       async () => {
-        const errMsg = await readStatusError(page);
-        if (errMsg) throw new Error(errMsg);
         const count = await page.locator(`${results} .classification-item`).count();
         const status = await readText(page, '#status-message');
         return count > 0 && /Done/i.test(status);
       },
-      { timeoutMs, description: `${testCase.task} result shown` }
+      { page, timeoutMs, description: `${testCase.task} result shown` }
     );
     await captureStep(`"${input.text}" (expected: ${input.label})`);
     runs.push({ text: input.text, hook, ui: await readClassificationRows(page, results) });
@@ -383,7 +406,7 @@ async function waitForHookInHistory(page, task, { afterSeq = 0, matches = () => 
       const found = history.filter((record) => record.seq > afterSeq && (record.error || matches(record.payload || {})));
       return found.length > 0 ? found[found.length - 1] : false;
     },
-    { timeoutMs, description: description || `a ${task} result from the app` }
+    { page, timeoutMs, description: description || `a ${task} result from the app` }
   );
 }
 
@@ -461,12 +484,10 @@ function isLoadInFlight(state) {
 async function waitForNoLoadInFlight(page, timeoutMs) {
   await waitForCondition(
     async () => {
-      const errMsg = await readStatusError(page);
-      if (errMsg) throw new Error(errMsg);
       const state = await readLoadState(page);
       return Boolean(state && !isLoadInFlight(state));
     },
-    { timeoutMs, description: 'the running model load to finish' }
+    { page, timeoutMs, description: 'the running model load to finish' }
   );
 }
 
@@ -485,7 +506,7 @@ async function waitForModelSelectorSettled(page, timeoutMs) {
       if (!state) return false;
       return isLoadInFlight(state) || state.optionState === 'loaded' || !state.loadButtonShown || state.cacheHint !== '';
     },
-    { timeoutMs, description: 'the model selector to finish its cache lookup' }
+    { page, timeoutMs, description: 'the model selector to finish its cache lookup' }
   ).catch(() => {});
 }
 
@@ -531,24 +552,19 @@ async function selectDelegateAndLoadModel(page, targetDelegate, selectValue, tim
   // click is only attempted while the button is enabled and is allowed to fail.
   await waitForCondition(
     async () => {
-      const errMsg = await readStatusError(page);
-      if (errMsg) throw new Error(errMsg);
-
       const state = await readLoadState(page, selectValue);
       if (!state || isLoadInFlight(state)) return false;
       if (state.optionState === 'loaded') return true;
       if (state.loadButtonEnabled) await loadBtn.click({ timeout: 2000 }).catch(() => {});
       return false;
     },
-    { timeoutMs, description: `model ${selectValue} (${targetDelegate}) to finish loading` }
+    { page, timeoutMs, description: `model ${selectValue} (${targetDelegate}) to finish loading` }
   );
 }
 
 async function ensureVisionReadyForImage(page, timeoutMs) {
   await waitForCondition(
     async () => {
-      const errMsg = await readStatusError(page);
-      if (errMsg) throw new Error(errMsg);
       const status = await readText(page, '#status-message');
       const inf = await readText(page, '#inference-time');
       if (/^Done in /i.test(status) && inf && !inf.includes('- ms')) {
@@ -556,7 +572,7 @@ async function ensureVisionReadyForImage(page, timeoutMs) {
       }
       return false;
     },
-    { timeoutMs, description: 'vision image inference Done' }
+    { page, timeoutMs, description: 'vision image inference Done' }
   );
 }
 
@@ -564,18 +580,16 @@ async function testVisionVideoMode(page) {
   await page.click('#view-mode-toggle button[data-value="video"]');
   const webcamBtn = page.locator('#webcamButton');
   await webcamBtn.waitFor({ state: 'visible', timeout: 10000 });
-  await waitForCondition(async () => await webcamBtn.isEnabled(), { timeoutMs: 15000, description: 'webcam button enabled' });
+  await waitForCondition(async () => await webcamBtn.isEnabled(), { page, timeoutMs: 15000, description: 'webcam button enabled' });
   await webcamBtn.click();
 
   await waitForCondition(
     async () => {
-      const errMsg = await readStatusError(page);
-      if (errMsg) throw new Error(errMsg);
       const label = await readText(page, '#webcamButton');
       const status = await readText(page, '#status-message');
       return /Disable Webcam/i.test(label) && (/Done in|Webcam running/i.test(status));
     },
-    { timeoutMs: 30000, description: 'webcam stream active & predicting' }
+    { page, timeoutMs: 30000, description: 'webcam stream active & predicting' }
   );
   await page.waitForTimeout(700);
 }
@@ -599,7 +613,7 @@ const RECORDING_START_TIMEOUT_MS = 15000;
  */
 async function startMicRecording(page) {
   const recBtn = page.locator('#recordButton');
-  await waitForCondition(async () => await recBtn.isEnabled(), { timeoutMs: 20000, description: 'recordButton enabled' });
+  await waitForCondition(async () => await recBtn.isEnabled(), { page, timeoutMs: 20000, description: 'recordButton enabled' });
   await recBtn.click();
   const outcome = await waitForCondition(
     async () => {
@@ -750,6 +764,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       await page.click('#view-mode-toggle button[data-value="video"]');
       await page.locator('#webcamButton').click();
       await waitForCondition(async () => await page.locator('#freezeButton').isEnabled(), {
+        page,
         timeoutMs: 30000,
         description: 'freezeButton enabled',
       });
@@ -758,7 +773,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       await page.locator('#freezeButton').click();
       await waitForCondition(
         async () => /Frozen!/i.test(await readText(page, '#status-message')),
-        { timeoutMs: 15000, description: 'interactive segmenter frozen frame ready' }
+        { page, timeoutMs: 15000, description: 'interactive segmenter frozen frame ready' }
       );
       target = page.locator('#webcam-overlay');
     }
@@ -802,13 +817,13 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       const shown = typeof hook.payload?.similarity === 'number' ? hook.payload.similarity.toFixed(4) : null;
       await waitForCondition(
         async () => {
-          const errMsg = await readStatusError(page);
-          if (errMsg) throw new Error(errMsg);
           const status = await readText(page, '#status-message');
           return status === 'Done' && (shown === null || (await readText(page, '#similarity-value')) === shown);
         },
-        { timeoutMs: 10000, description: `the page to show similarity ${shown}` }
-      ).catch(() => {});
+        { page, timeoutMs: 10000, description: `the page to show similarity ${shown}` }
+      ).catch((err) => {
+        if (err instanceof FatalStatusError) throw err;
+      });
       await captureStep(`${pair.name}: ${first} and ${second}`);
       runs.push({ key: pair.key, hook, ui: await readText(page, '#similarity-value') });
     }
@@ -824,12 +839,10 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       await runBtn.click();
       await waitForCondition(
         async () => {
-          const errMsg = await readStatusError(page);
-          if (errMsg) throw new Error(errMsg);
           const status = await readText(page, '#status-message');
           return /^Done in /i.test(status);
         },
-        { timeoutMs: infTimeoutMs, description: 'audio file classification Done' }
+        { page, timeoutMs: infTimeoutMs, description: 'audio file classification Done' }
       );
       details = await readText(page, '#status-message');
       observation = {
@@ -875,19 +888,18 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       await page.setInputFiles('#audio-upload', SPEECH_FIXTURE);
       const runBtn = page.locator('#run-file-transcription');
       await waitForCondition(async () => await runBtn.isEnabled(), {
+        page,
         timeoutMs: 15000,
         description: 'run-file-transcription enabled',
       });
       await runBtn.click();
       await waitForCondition(
         async () => {
-          const errMsg = await readStatusError(page);
-          if (errMsg) throw new Error(errMsg);
           const disabled = await runBtn.isDisabled();
           const status = await readText(page, '#status-message');
           return !disabled && !/Decoding|Transcribing/i.test(status);
         },
-        { timeoutMs: infTimeoutMs, description: 'audio file transcription complete' }
+        { page, timeoutMs: infTimeoutMs, description: 'audio file transcription complete' }
       );
       details = await readText(page, '#status-message');
     } else {
@@ -911,6 +923,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
     const btnSelector = testCase.mode === 'stream' ? '#tts-stream-btn' : '#tts-speak-btn';
     const actionBtn = page.locator(btnSelector);
     await waitForCondition(async () => await actionBtn.isEnabled(), {
+      page,
       timeoutMs: 20000,
       description: `${btnSelector} enabled`,
     });
@@ -926,12 +939,10 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
     });
     await waitForCondition(
       async () => {
-        const errMsg = await readStatusError(page);
-        if (errMsg) throw new Error(errMsg);
         const total = await readText(page, '#tts-metric-total');
         return total && total !== '-';
       },
-      { timeoutMs: infTimeoutMs, description: `TTS ${testCase.mode} metrics shown` }
+      { page, timeoutMs: infTimeoutMs, description: `TTS ${testCase.mode} metrics shown` }
     );
     observation = {
       hook,
@@ -963,7 +974,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
     const runs = [];
     // Each pair of sentences is typed into the two text boxes and compared.
     for (const pair of TEXT_EMBEDDER_PAIRS) {
-      await waitForCondition(async () => await btn.isEnabled(), { timeoutMs: 20000, description: 'embed-btn enabled' });
+      await waitForCondition(async () => await btn.isEnabled(), { page, timeoutMs: 20000, description: 'embed-btn enabled' });
       const seqBefore = await readHookSeq(page);
       await page.fill('#text-input-1', pair.key[0]);
       await page.fill('#text-input-2', pair.key[1]);
@@ -977,13 +988,11 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       });
       await waitForCondition(
         async () => {
-          const errMsg = await readStatusError(page);
-          if (errMsg) throw new Error(errMsg);
           const val = await readText(page, '#similarity-value');
           const status = await readText(page, '#status-message');
           return /Done/i.test(status) && val && val !== '--';
         },
-        { timeoutMs: infTimeoutMs, description: 'text embedder similarity' }
+        { page, timeoutMs: infTimeoutMs, description: 'text embedder similarity' }
       );
       await captureStep(`${pair.name}`);
       runs.push({ key: pair.key, hook, ui: await readText(page, '#similarity-value') });
@@ -994,14 +1003,11 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
     const plan = UNIVERSAL_EMBEDDER_PLANS[testCase.mode];
     const btn = page.locator('#embed-btn');
     const waitUntilReady = () =>
-      waitForCondition(
-        async () => {
-          const errMsg = await readStatusError(page);
-          if (errMsg) throw new Error(errMsg);
-          return await btn.isEnabled();
-        },
-        { timeoutMs: loadTimeoutMs, description: 'embed-btn enabled' }
-      );
+      waitForCondition(async () => await btn.isEnabled(), {
+        page,
+        timeoutMs: loadTimeoutMs,
+        description: 'embed-btn enabled',
+      });
     await waitUntilReady();
     // Changing L2 normalization re-creates the embedder.
     if ((await page.locator('#l2-normalize-select').inputValue()) !== String(plan.l2Normalize)) {
@@ -1035,13 +1041,13 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       const shown = typeof hook.payload?.similarity === 'number' ? hook.payload.similarity.toFixed(4) : null;
       await waitForCondition(
         async () => {
-          const errMsg = await readStatusError(page);
-          if (errMsg) throw new Error(errMsg);
           const visible = await page.locator('#embedding-results').isVisible();
           return visible && (shown === null || (await readText(page, '#similarity-value')) === shown);
         },
-        { timeoutMs: 10000, description: `the page to show similarity ${shown}` }
-      ).catch(() => {});
+        { page, timeoutMs: 10000, description: `the page to show similarity ${shown}` }
+      ).catch((err) => {
+        if (err instanceof FatalStatusError) throw err;
+      });
       await captureStep(run.name);
       runs.push({ key: run.key, hook, ui: await readText(page, '#similarity-value') });
     }
@@ -1049,20 +1055,18 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
     details = runs.map((run) => run.ui).join(' | ');
   } else if (testCase.kind === 'semantic_retriever') {
     const btnIndex = page.locator('#btn-index');
-    await waitForCondition(async () => await btnIndex.isEnabled(), { timeoutMs: 20000, description: 'btn-index enabled' });
+    await waitForCondition(async () => await btnIndex.isEnabled(), { page, timeoutMs: 20000, description: 'btn-index enabled' });
     await btnIndex.click();
     const queryInput = page.locator('#query-input');
-    await waitForCondition(
-      async () => {
-        const errMsg = await readStatusError(page);
-        if (errMsg) throw new Error(errMsg);
-        return await queryInput.isEnabled();
-      },
-      { timeoutMs: infTimeoutMs * 4, description: 'semantic indexing complete' }
-    );
+    await waitForCondition(async () => await queryInput.isEnabled(), {
+      page,
+      timeoutMs: infTimeoutMs * 4,
+      description: 'semantic indexing complete',
+    });
     const runs = [];
     for (const { query } of SEMANTIC_RETRIEVER_QUERIES) {
       await waitForCondition(async () => await page.locator('#btn-search').isEnabled(), {
+        page,
         timeoutMs: infTimeoutMs,
         description: 'btn-search enabled',
       });
@@ -1076,6 +1080,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
         description: `search results for "${query}"`,
       });
       await waitForCondition(async () => (await page.locator('#results-list .search-result-card').count()) > 0, {
+        page,
         timeoutMs: 10000,
         description: 'search results shown',
       });
@@ -1096,7 +1101,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
     const runs = [];
     // Each ticket is typed into the input box and evaluated with the Evaluate button.
     for (const ticket of DECISION_TICKETS) {
-      await waitForCondition(async () => await evalBtn.isEnabled(), { timeoutMs: 20000, description: 'dt-evaluate enabled' });
+      await waitForCondition(async () => await evalBtn.isEnabled(), { page, timeoutMs: 20000, description: 'dt-evaluate enabled' });
       const seqBefore = await readHookSeq(page);
       await page.fill('#dt-input', ticket.text);
       await evalBtn.click();
@@ -1109,13 +1114,11 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       });
       await waitForCondition(
         async () => {
-          const errMsg = await readStatusError(page);
-          if (errMsg) throw new Error(errMsg);
           const visible = await page.locator('#dt-result-body').isVisible();
           const status = await readText(page, '#status-message');
           return visible && /Done in /i.test(status);
         },
-        { timeoutMs: infTimeoutMs, description: `decision_maker mode ${testCase.mode}` }
+        { page, timeoutMs: infTimeoutMs, description: `decision_maker mode ${testCase.mode}` }
       );
       await captureStep(ticket.name);
       runs.push({
@@ -1129,13 +1132,11 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
   } else if (testCase.kind === 'id_photo') {
     const plan = ID_PHOTO_PLANS[testCase.mode];
     const verdictSettled = async () => {
-      const errMsg = await readStatusError(page);
-      if (errMsg) throw new Error(errMsg);
       const verdict = await readText(page, '#dv-verdict-title');
       return Boolean(verdict) && !/EVALUATING|LOADING/i.test(verdict);
     };
     // The page checks its first sample photo as soon as the model is ready.
-    await waitForCondition(verdictSettled, { timeoutMs: infTimeoutMs, description: 'the first photo to be checked' });
+    await waitForCondition(verdictSettled, { page, timeoutMs: infTimeoutMs, description: 'the first photo to be checked' });
     await page.click(`#dv-pack-chips .dv-pack-chip[data-pack-id="${plan.pack}"]`);
     const photos = [];
     for (const photo of plan.photos) {
@@ -1149,7 +1150,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       });
       await waitForCondition(
         async () => (await verdictSettled()) && (await presetBtn.evaluate((el) => el.classList.contains('active'))),
-        { timeoutMs: infTimeoutMs, description: `${photo.preset} to be shown with its verdict` }
+        { page, timeoutMs: infTimeoutMs, description: `${photo.preset} to be shown with its verdict` }
       );
       const ui = await page.evaluate(() => ({
         verdict: (document.getElementById('dv-verdict-title')?.textContent || '').trim(),
@@ -1168,7 +1169,7 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
     const versus = testCase.mode.endsWith('versus');
     await page.click(versus ? '#dm-playmode-versus' : '#dm-playmode-tap');
     const stepBtn = page.locator('#dm-step');
-    await waitForCondition(async () => await stepBtn.isEnabled(), { timeoutMs: 20000, description: 'dm-step enabled' });
+    await waitForCondition(async () => await stepBtn.isEnabled(), { page, timeoutMs: 20000, description: 'dm-step enabled' });
     const seqStart = await readHookSeq(page);
     // Decisions the loaded model made since the case started.
     const decisions = async () =>
@@ -2095,7 +2096,107 @@ function selfTestVerifiers(allCases) {
   assert.ok(fs.existsSync(SPEECH_FIXTURE), `Missing fixture ${SPEECH_FIXTURE}`);
 }
 
-function cmdSelfTest() {
+async function selfTestWaitForCondition() {
+  // Retries transient errors until the condition succeeds.
+  let transientAttempts = 0;
+  const ok = await waitForCondition(
+    async () => {
+      transientAttempts++;
+      if (transientAttempts < 3) throw new Error('transient DOM detach');
+      return 'ready';
+    },
+    { timeoutMs: 2000, intervalMs: 5, description: 'transient recovery' }
+  );
+  assert.equal(ok, 'ready');
+  assert.equal(transientAttempts, 3);
+
+  // Fails immediately when fn throws a FatalStatusError instead of retrying until timeoutMs.
+  let fatalAttempts = 0;
+  const fatalStart = Date.now();
+  await assert.rejects(
+    () =>
+      waitForCondition(
+        async () => {
+          fatalAttempts++;
+          throw new FatalStatusError('Error: wasm aborted');
+        },
+        { timeoutMs: 60000, intervalMs: 50, description: 'fatal throw' }
+      ),
+    (err) => err instanceof FatalStatusError && /wasm aborted/.test(err.message)
+  );
+  assert.equal(fatalAttempts, 1);
+  assert.ok(Date.now() - fatalStart < 1000, 'FatalStatusError must not wait for timeoutMs');
+
+  // Fails immediately when the page reports a fatal status error.
+  let pageFnCalls = 0;
+  const pageFatalStart = Date.now();
+  const errorPage = { evaluate: async () => 'Error: Failed to initialize model' };
+  await assert.rejects(
+    () =>
+      waitForCondition(
+        async () => {
+          pageFnCalls++;
+          return false;
+        },
+        { page: errorPage, timeoutMs: 60000, intervalMs: 50, description: 'model load' }
+      ),
+    (err) =>
+      err instanceof FatalStatusError &&
+      /waiting for model load/.test(err.message) &&
+      /Failed to initialize model/.test(err.message)
+  );
+  assert.equal(pageFnCalls, 0);
+  assert.ok(Date.now() - pageFatalStart < 1000, 'Page status error must fail fast');
+
+  // Fails on the next poll when a page transitions from loading to an error status.
+  let polls = 0;
+  let transitionFnCalls = 0;
+  const transitioningPage = {
+    evaluate: async () => (++polls >= 2 ? 'Failed to load model' : ''),
+  };
+  await assert.rejects(
+    () =>
+      waitForCondition(
+        async () => {
+          transitionFnCalls++;
+          return false;
+        },
+        { page: transitioningPage, timeoutMs: 60000, intervalMs: 5, description: 'delayed error' }
+      ),
+    (err) => err instanceof FatalStatusError && /Failed to load model/.test(err.message)
+  );
+  assert.equal(transitionFnCalls, 1);
+
+  // A transient error from page.evaluate (e.g. navigation) is ignored while polling.
+  let evalFlakes = 0;
+  const flakyPage = {
+    evaluate: async () => {
+      if (++evalFlakes === 1) throw new Error('Execution context was destroyed');
+      return '';
+    },
+  };
+  const recovered = await waitForCondition(async () => evalFlakes >= 2, {
+    page: flakyPage,
+    timeoutMs: 2000,
+    intervalMs: 5,
+    description: 'navigation recovery',
+  });
+  assert.equal(recovered, true);
+
+  // Still times out with the last transient error when never satisfied.
+  await assert.rejects(
+    () =>
+      waitForCondition(
+        async () => {
+          throw new Error('still busy');
+        },
+        { timeoutMs: 30, intervalMs: 5, description: 'eventual timeout' }
+      ),
+    (err) => !(err instanceof FatalStatusError) && /Timed out after 30ms waiting for eventual timeout: still busy/.test(err.message)
+  );
+}
+
+async function cmdSelfTest() {
   const mainTs = fs.readFileSync('src/main.ts', 'utf8');
   const mainRoutes = [...mainTs.matchAll(/'(\/[^']+)':\s*\{/g)].map((m) => m[1]).filter((r) => r !== '/home');
   const definedRoutes = new Set(TASK_DEFINITIONS.map((d) => d.route.replace(/^#/, '')));
@@ -2129,6 +2230,7 @@ function cmdSelfTest() {
   assert.deepEqual(unknownTaskFilters(''), []);
 
   selfTestVerifiers(allCases);
+  await selfTestWaitForCondition();
 
   const tmpReport = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-report-test-'));
   try {
@@ -2169,7 +2271,7 @@ async function main() {
   if (command === 'init') await cmdInit(args);
   else if (command === 'run-domain') await cmdRunDomain(args);
   else if (command === 'finalize') await cmdFinalize(args);
-  else if (command === 'self-test') cmdSelfTest();
+  else if (command === 'self-test') await cmdSelfTest();
   else throw new Error(`Unknown command: ${command}`);
 }
 
