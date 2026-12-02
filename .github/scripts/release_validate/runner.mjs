@@ -104,21 +104,6 @@ function isBenignAbortedWasmRequest(url, errorText, appOrigin) {
   }
 }
 
-/**
- * Whether a console error is the expected Emscripten WebGL context creation
- * error logged by `@mediapipe/tasks-audio@1.3.0` when `AudioClassifier` tries
- * GPU initialization before `BaseWorker` falls back to CPU. `AudioTaskRunner`
- * currently passes `canvas = null`, so MediaPipe's `kGpuService` cannot create
- * a WebGL context until fixed upstream. Only tolerated when the case actually
- * completed via `FALLBACK_CPU`; genuine unexpected runtime/Wasm errors fail.
- */
-function isExpectedAudioClassifierGpuFallbackError(text, testCase, runStatus) {
-  if (testCase?.task !== 'audio_classifier' || testCase?.delegate !== 'GPU' || runStatus !== 'FALLBACK_CPU') {
-    return false;
-  }
-  return /kGpuService/.test(text) && /emscripten_webgl_create_context\(\)/.test(text);
-}
-
 function httpGetStatus(url) {
   return new Promise((resolve) => {
     const req = http.get(url, (res) => {
@@ -1540,11 +1525,8 @@ async function cmdRunDomain(args) {
       const review = buildReviewData(testCase, reportDir);
       try {
         const res = await runSingleCheck(page, preview.baseUrl, testCase, { screenshotDir, timeoutScale });
-        const unexpectedConsoleErrors = consoleErrors.filter(
-          (text) => !isExpectedAudioClassifierGpuFallbackError(text, testCase, res.status)
-        );
-        if (pageErrors.length > 0 || unexpectedConsoleErrors.length > 0 || localNetErrors.length > 0) {
-          const combined = [...pageErrors, ...unexpectedConsoleErrors, ...localNetErrors].join(' | ');
+        if (pageErrors.length > 0 || consoleErrors.length > 0 || localNetErrors.length > 0) {
+          const combined = [...pageErrors, ...consoleErrors, ...localNetErrors].join(' | ');
           throw new Error(`Runtime errors detected: ${combined}`);
         }
         const verification = res.verification;
@@ -2120,34 +2102,6 @@ function selfTestVerifiers(allCases) {
   );
   assert.equal(
     isBenignAbortedWasmRequest('https://other.example/wasm/decision_wasm_module_internal.wasm', 'net::ERR_ABORTED', origin),
-    false
-  );
-
-  // Expected @mediapipe/tasks-audio@1.3.0 kGpuService/WebGL error during GPU->CPU fallback.
-  const audioGpuFallbackMsg =
-    'E0000 00:00:1700000000.000000 1 gl_graph_runner_internal.cc:255] StartGraph failed: INTERNAL: Service "kGpuService", required by node AudioClassifier was not provided and cannot be created: emscripten_webgl_create_context() returned error 0; StartRun failed';
-  assert.equal(
-    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'audio_classifier', delegate: 'GPU' }, 'FALLBACK_CPU'),
-    true
-  );
-  assert.equal(
-    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'audio_classifier', delegate: 'CPU' }, 'PASS'),
-    false
-  );
-  assert.equal(
-    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'audio_classifier', delegate: 'GPU' }, 'PASS'),
-    false
-  );
-  assert.equal(
-    isExpectedAudioClassifierGpuFallbackError(audioGpuFallbackMsg, { task: 'object_detector', delegate: 'GPU' }, 'FALLBACK_CPU'),
-    false
-  );
-  assert.equal(
-    isExpectedAudioClassifierGpuFallbackError(
-      'RuntimeError: memory access out of bounds',
-      { task: 'audio_classifier', delegate: 'GPU' },
-      'FALLBACK_CPU'
-    ),
     false
   );
 

@@ -164,7 +164,7 @@ export const TASK_DEFINITIONS = [
     route: '#/audio/audio_classifier',
     heading: 'Audio Classifier',
     kind: 'audio_classifier',
-    delegates: ['CPU', 'GPU'],
+    delegates: ['CPU'],
     modes: ['mic', 'file'],
     models: [{ id: 'yamnet', selectValue: 'yamnet', large: false }],
   },

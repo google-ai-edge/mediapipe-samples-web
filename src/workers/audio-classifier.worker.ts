@@ -25,7 +25,7 @@ class AudioClassifierWorker extends BaseWorker<AudioClassifier> {
     this.taskInstance = await AudioClassifier.createFromOptions(audioFileset, {
       baseOptions: {
         modelAssetBuffer: new Uint8Array(modelBuffer),
-        delegate: this.currentOptions.delegate === 'GPU' ? 'GPU' : 'CPU',
+        delegate: 'CPU',
       },
       maxResults: this.currentOptions.maxResults,
       scoreThreshold: this.currentOptions.scoreThreshold,
