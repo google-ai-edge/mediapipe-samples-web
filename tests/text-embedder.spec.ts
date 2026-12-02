@@ -36,6 +36,11 @@ test.describe('Text Embedding Task', () => {
   });
 
   test('should load model and compute similarity', async ({ page }) => {
+    const delegateSelect = page.locator('#delegate-select');
+    await expect(delegateSelect).toBeDisabled();
+    await expect(delegateSelect).toHaveValue('CPU');
+    await expect(delegateSelect.locator('option')).toHaveCount(1);
+
     const embedBtn = page.locator('#embed-btn');
     // Model load might take time
     await expect(embedBtn).toHaveText('Compute Similarity', { timeout: 30000 });

@@ -164,7 +164,7 @@ export const TASK_DEFINITIONS = [
     route: '#/audio/audio_classifier',
     heading: 'Audio Classifier',
     kind: 'audio_classifier',
-    delegates: ['CPU', 'GPU'],
+    delegates: ['CPU'],
     modes: ['mic', 'file'],
     models: [{ id: 'yamnet', selectValue: 'yamnet', large: false }],
   },
@@ -195,14 +195,14 @@ export const TASK_DEFINITIONS = [
     ],
   },
 
-  // --- Text (3 tasks) ---
+  // --- Text (3 tasks, CPU only) ---
   {
     domain: 'text',
     task: 'text_classifier',
     route: '#/text/text_classifier',
     heading: 'Text Classification',
     kind: 'text_classifier',
-    delegates: ['CPU', 'GPU'],
+    delegates: ['CPU'],
     modes: ['classify'],
     models: [
       { id: 'bert_classifier', selectValue: 'bert_classifier', large: false },
@@ -215,7 +215,7 @@ export const TASK_DEFINITIONS = [
     route: '#/text/language_detector',
     heading: 'Language Detection',
     kind: 'language_detector',
-    delegates: ['CPU', 'GPU'],
+    delegates: ['CPU'],
     modes: ['detect'],
     models: [{ id: 'language_detector', selectValue: 'language_detector', large: false }],
   },
@@ -225,7 +225,7 @@ export const TASK_DEFINITIONS = [
     route: '#/text/text_embedder',
     heading: 'Text Embedding',
     kind: 'text_embedder',
-    delegates: ['CPU', 'GPU'],
+    delegates: ['CPU'],
     modes: ['embed'],
     models: [
       { id: 'universal_sentence_encoder', selectValue: 'universal_sentence_encoder', large: false },

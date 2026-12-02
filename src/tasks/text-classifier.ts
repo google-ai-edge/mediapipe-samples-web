@@ -184,7 +184,8 @@ export async function setupTextClassifier(container: HTMLElement) {
     },
     workerFactory: () =>
       new Worker(new URL('../workers/text-classifier.worker.ts', import.meta.url), { type: 'module' }),
-    defaultDelegate: 'GPU',
+    // @mediapipe/tasks-text only runs on CPU on Web (no GPU InferenceCalculator).
+    defaultDelegate: 'CPU',
   });
 
   await activeTask.initialize();

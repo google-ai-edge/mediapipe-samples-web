@@ -45,6 +45,11 @@ test.describe('Text Classification Task', () => {
   });
 
   test('should load model and classify text', async ({ page }) => {
+    const delegateSelect = page.locator('#delegate-select');
+    await expect(delegateSelect).toBeDisabled();
+    await expect(delegateSelect).toHaveValue('CPU');
+    await expect(delegateSelect.locator('option')).toHaveCount(1);
+
     const classifyBtn = page.locator('#classify-btn');
     await expect(classifyBtn).toHaveText('Classify', { timeout: 30000 });
     await expect(classifyBtn).toBeEnabled();

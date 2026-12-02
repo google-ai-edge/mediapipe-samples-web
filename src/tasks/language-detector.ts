@@ -186,7 +186,8 @@ export async function setupLanguageDetector(container: HTMLElement) {
       'https://huggingface.co/litert-community/MediaPipe-LanguageDetector/resolve/main/language_detector.tflite',
     workerFactory: () =>
       new Worker(new URL('../workers/language-detector.worker', import.meta.url), { type: 'module' }),
-    defaultDelegate: 'GPU',
+    // @mediapipe/tasks-text only runs on CPU on Web (no GPU InferenceCalculator).
+    defaultDelegate: 'CPU',
   });
 
   await activeTask.initialize();

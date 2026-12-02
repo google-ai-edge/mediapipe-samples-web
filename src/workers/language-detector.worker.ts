@@ -25,7 +25,7 @@ class LanguageDetectorWorker extends BaseWorker<LanguageDetector> {
     this.taskInstance = await LanguageDetector.createFromOptions(text, {
       baseOptions: {
         modelAssetBuffer: new Uint8Array(modelBuffer),
-        delegate: this.currentOptions.delegate === 'GPU' ? 'GPU' : 'CPU',
+        delegate: 'CPU',
       },
       maxResults: this.currentOptions.maxResults,
       scoreThreshold: this.currentOptions.scoreThreshold,

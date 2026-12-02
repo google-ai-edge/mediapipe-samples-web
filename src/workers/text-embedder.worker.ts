@@ -25,7 +25,7 @@ class TextEmbedderWorker extends BaseWorker<TextEmbedder> {
     this.taskInstance = await TextEmbedder.createFromOptions(text, {
       baseOptions: {
         modelAssetBuffer: new Uint8Array(modelBuffer),
-        delegate: this.currentOptions.delegate === 'GPU' ? 'GPU' : 'CPU',
+        delegate: 'CPU',
       },
     });
   }

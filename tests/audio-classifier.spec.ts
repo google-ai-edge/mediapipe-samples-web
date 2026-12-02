@@ -43,10 +43,15 @@ test.describe('Audio Classifier Task', () => {
     await expect(page.locator('.task-container')).toBeVisible();
     await expect(page.locator('h2')).toHaveText('Audio Classifier');
 
-    // 2. Model Selection
+    // 2. Model Selection & CPU-only delegate
     const modelSelect = page.locator('.model-select');
     await expect(modelSelect).toBeVisible();
     await expect(modelSelect).toHaveValue('yamnet');
+
+    const delegateSelect = page.locator('#delegate-select');
+    await expect(delegateSelect).toBeDisabled();
+    await expect(delegateSelect).toHaveValue('CPU');
+    await expect(delegateSelect.locator('option')).toHaveCount(1);
 
     // 3. Max Results
     const maxResultsInput = page.locator('#max-results');
