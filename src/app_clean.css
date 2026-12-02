@@ -903,9 +903,14 @@ video {
   border-radius: var(--radius-md);
 }
 
+/* The image box follows the picture's aspect ratio (set as a plain number
+   in --image-aspect by trackImageAspect) and is the largest such box that
+   fits the preview area. Capping only the width would leave a box taller
+   than the picture: object-fit would letterbox the picture inside it while
+   the overlay canvas, sized to the box, would stay stretched over it. */
 .viewport:not(.audio-viewport) .preview-container img,
 .viewport:not(.audio-viewport) .preview-container .canvas-wrapper img {
-  height: 100cqh;
+  height: min(100cqh, calc(100cqw / var(--image-aspect, 1)));
   width: auto;
   max-width: 100cqw;
   max-height: 100cqh;

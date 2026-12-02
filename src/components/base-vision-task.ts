@@ -17,6 +17,7 @@
 import { ViewToggle } from './view-toggle';
 import { BaseTask, BaseTaskOptions } from './base-task';
 import { trackVideoAspect, clearVideoAspect } from './video-aspect';
+import { trackImageAspect } from './image-aspect';
 
 export interface BaseVisionTaskOptions extends BaseTaskOptions {}
 
@@ -40,6 +41,9 @@ export abstract class BaseVisionTask extends BaseTask {
       this.canvasCtx = this.canvasElement.getContext('2d')!;
     }
     this.enableWebcamButton = document.getElementById('webcamButton') as HTMLButtonElement;
+
+    const testImage = document.getElementById('test-image') as HTMLImageElement | null;
+    if (testImage) trackImageAspect(testImage);
 
     this.initWorker();
     this.setupUI();
