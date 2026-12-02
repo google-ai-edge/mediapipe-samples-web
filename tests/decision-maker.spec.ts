@@ -60,8 +60,9 @@ test.describe('Decision Maker Task', () => {
 
     // GPU only: there is no delegate select.
     await expect(page.locator('#delegate-select')).toHaveCount(0);
-    // Changing the model selection must not start a download either
-    await page.selectOption('.model-select', 'embeddinggemma2_740m');
+    // Changing the model selection (including Laya S256) must not start a download either
+    await expect(modelSelect.locator('option[value="laya_s256"]')).toHaveText(/Laya S256/);
+    await page.selectOption('.model-select', 'laya_s256');
     await page.waitForTimeout(1500);
     expect(modelRequests).toEqual([]);
     await expect(page.locator('#status-message')).toHaveText('Load a model to begin');
@@ -118,6 +119,7 @@ test.describe('Decision Maker Task', () => {
     await expect(page.locator('.output-header h2')).toHaveText('Decision Maker - ID Photo');
     await expect(page.locator('#dm-vision-view')).toBeVisible();
     await expect(page.locator('.model-select')).toHaveValue('embeddinggemma2_text_vision_440m');
+    await expect(page.locator('.model-select option[value="laya_s256"]')).toHaveCount(0);
     await expect(page.locator('#dv-preset-strip .dv-preset-btn')).toHaveCount(8);
     await expect(page.locator('#dv-rules-list .dv-rule-card')).toHaveCount(9);
 
@@ -224,5 +226,6 @@ test.describe('Decision Maker Task', () => {
     await expect(page.locator('#dm-prompt')).toBeVisible();
     await expect(page.locator('#dm-scene-preview-wrap')).toBeHidden();
     await expect(page.locator('#dm-proto-section')).toBeHidden();
+    await expect(page.locator('.model-select option[value="laya_s256"]')).toHaveCount(0);
   });
 });

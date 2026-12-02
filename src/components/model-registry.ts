@@ -31,6 +31,8 @@ export interface HostedModel {
   description?: string;
   /** Whether this model delegates inference to GPU when GPU is selected (defaults to true). */
   supportsGpu?: boolean;
+  /** Optional ISO language prefixes (e.g. `['en']`) bundled in this model, used to filter `listVoices()`. */
+  supportedLanguages?: string[];
 }
 
 export const EMBEDDING_GEMMA_2_TEXT_270M: HostedModel = {
@@ -55,6 +57,14 @@ export const EMBEDDING_GEMMA_2_740M: HostedModel = {
   url: 'https://huggingface.co/litert-community/embeddinggemma-2-740m-litert-lm',
   fileName: 'embeddinggemma-2-740m.litertlm',
   description: 'Multimodal (Text & Image & Audio)',
+};
+
+export const LAYA_S256: HostedModel = {
+  id: 'laya_s256',
+  name: 'Laya S256',
+  url: 'https://huggingface.co/litert-community/MediaPipe-DecisionMaker-Laya',
+  fileName: 'laya_s256.task',
+  description: 'Text',
 };
 
 /** Direct download URL of a hosted model (the shared cache key). */
@@ -98,6 +108,9 @@ export const POCKET_TTS_EN: HostedModel = {
   description: 'English',
   // Uses native C++ CPU kernels only (no WebGPU delegation).
   supportsGpu: false,
+  // pocket_tts_en_int8.litertlm bundles English voices only, even though
+  // tasks-audio's listVoices() returns the full 7-language PocketTTS table.
+  supportedLanguages: ['en'],
 };
 
 export const POCKET_TTS_MULTILINGUAL: HostedModel = {

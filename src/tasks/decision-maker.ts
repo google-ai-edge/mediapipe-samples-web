@@ -78,7 +78,9 @@ class DecisionMakerTask {
     this.visionPlayground.init();
 
     // Model controls and state are shared with the Dino Game page.
-    this.modelPanel = mountDecisionModelPanel(this.el['dm-model-panel'], this.mode);
+    this.modelPanel = mountDecisionModelPanel(this.el['dm-model-panel'], this.mode, {
+      includeDecisionMakerOnly: true,
+    });
     this.disposers.push(this.modelPanel);
     this.setMode(this.mode);
     this.disposers.push(
