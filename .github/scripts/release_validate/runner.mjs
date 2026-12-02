@@ -104,6 +104,240 @@ function isBenignAbortedWasmRequest(url, errorText, appOrigin) {
   }
 }
 
+const GPU_AUDIT_LOG_PREFIX = '[__MP_GPU_AUDIT__] ';
+
+/**
+ * Injected into both the page (main-thread tasks like retrieval) and worker
+ * bundles (vision, audio, text, decision) to verify whether a GPU-delegate
+ * test case actually executes ML work on WebGL2 or WebGPU rather than silently
+ * running everything on CPU.
+ */
+const GPU_EXECUTION_PROBE_SCRIPT = `;(() => {
+  if (globalThis.__mpGpuAuditInstalled) return;
+  globalThis.__mpGpuAuditInstalled = true;
+
+  const origLog = typeof console !== 'undefined' && typeof console.log === 'function' ? console.log.bind(console) : null;
+  const stats = {
+    webglPrograms: 0,
+    webglMlPrograms: 0,
+    webglDrawCalls: 0,
+    webglMlDrawCalls: 0,
+    webgpuPipelines: 0,
+    webgpuDispatches: 0,
+    webgpuSubmits: 0,
+  };
+  globalThis.__mpGpuAudit = stats;
+
+  const resetInferenceCounters = () => {
+    stats.webglDrawCalls = 0;
+    stats.webglMlDrawCalls = 0;
+    stats.webgpuDispatches = 0;
+    stats.webgpuSubmits = 0;
+  };
+  globalThis.__mpResetGpuInferenceCounters = resetInferenceCounters;
+
+  const emit = (tag) => {
+    if (origLog) origLog(${JSON.stringify(GPU_AUDIT_LOG_PREFIX)} + tag + ' ' + JSON.stringify(stats));
+  };
+
+  // Distinguish MediaPipe / TFLite / MLDrift WebGL2 ML kernels from simple
+  // GLSL 1.00 canvas blits or DrawingUtils mask overlays.
+  const isMlWebglShader = (src) =>
+    typeof src === 'string' &&
+    /#version\\s+300\\s+es/.test(src) &&
+    (/layout\\s*\\(\\s*location/.test(src) ||
+      /\\bargs_/.test(src) ||
+      /\\btexelFetch\\s*\\(/.test(src) ||
+      /\\btex2darr\\b/.test(src));
+
+  const shaderIsMl = new WeakMap();
+  const programShaders = new WeakMap();
+  const programIsMl = new WeakMap();
+  const currentProgram = new WeakMap();
+
+  const patchWebGlProto = (proto) => {
+    if (!proto) return;
+    if (typeof proto.shaderSource === 'function') {
+      const orig = proto.shaderSource;
+      proto.shaderSource = function (shader, src) {
+        if (shader && typeof shader === 'object') {
+          shaderIsMl.set(shader, isMlWebglShader(src));
+        }
+        return orig.apply(this, arguments);
+      };
+    }
+    if (typeof proto.attachShader === 'function') {
+      const orig = proto.attachShader;
+      proto.attachShader = function (program, shader) {
+        if (program && typeof program === 'object' && shader && typeof shader === 'object') {
+          let set = programShaders.get(program);
+          if (!set) {
+            set = new Set();
+            programShaders.set(program, set);
+          }
+          set.add(shader);
+        }
+        return orig.apply(this, arguments);
+      };
+    }
+    if (typeof proto.linkProgram === 'function') {
+      const orig = proto.linkProgram;
+      proto.linkProgram = function (program) {
+        stats.webglPrograms++;
+        const attached = program && typeof program === 'object' ? programShaders.get(program) : null;
+        if (attached && Array.from(attached).some((s) => shaderIsMl.get(s))) {
+          programIsMl.set(program, true);
+          stats.webglMlPrograms++;
+        }
+        return orig.apply(this, arguments);
+      };
+    }
+    if (typeof proto.useProgram === 'function') {
+      const orig = proto.useProgram;
+      proto.useProgram = function (program) {
+        currentProgram.set(this, program || null);
+        return orig.apply(this, arguments);
+      };
+    }
+    for (const fnName of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) {
+      if (typeof proto[fnName] === 'function') {
+        const orig = proto[fnName];
+        proto[fnName] = function () {
+          stats.webglDrawCalls++;
+          const active = currentProgram.get(this);
+          if (active && programIsMl.get(active)) {
+            stats.webglMlDrawCalls++;
+          }
+          return orig.apply(this, arguments);
+        };
+      }
+    }
+  };
+
+  if (typeof WebGL2RenderingContext !== 'undefined') patchWebGlProto(WebGL2RenderingContext.prototype);
+  if (typeof WebGLRenderingContext !== 'undefined') patchWebGlProto(WebGLRenderingContext.prototype);
+
+  if (typeof GPUDevice !== 'undefined' && GPUDevice.prototype) {
+    for (const fnName of ['createComputePipeline', 'createComputePipelineAsync']) {
+      if (typeof GPUDevice.prototype[fnName] === 'function') {
+        const orig = GPUDevice.prototype[fnName];
+        GPUDevice.prototype[fnName] = function () {
+          stats.webgpuPipelines++;
+          return orig.apply(this, arguments);
+        };
+      }
+    }
+  }
+  if (typeof GPUComputePassEncoder !== 'undefined' && GPUComputePassEncoder.prototype) {
+    for (const fnName of ['dispatchWorkgroups', 'dispatchWorkgroupsIndirect']) {
+      if (typeof GPUComputePassEncoder.prototype[fnName] === 'function') {
+        const orig = GPUComputePassEncoder.prototype[fnName];
+        GPUComputePassEncoder.prototype[fnName] = function () {
+          stats.webgpuDispatches++;
+          return orig.apply(this, arguments);
+        };
+      }
+    }
+  }
+  if (typeof GPUQueue !== 'undefined' && GPUQueue.prototype && typeof GPUQueue.prototype.submit === 'function') {
+    const orig = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function () {
+      stats.webgpuSubmits++;
+      return orig.apply(this, arguments);
+    };
+  }
+
+  // In Dedicated Workers, reset inference counters when INIT_DONE is posted
+  // (after any queued inference from a previous model/delegate has finished)
+  // and emit snapshots on init/inference completion.
+  if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
+    if (typeof self.postMessage === 'function') {
+      const origPostMessage = self.postMessage.bind(self);
+      self.postMessage = function (msg) {
+        const type = msg && typeof msg === 'object' ? msg.type : '';
+        if (type === 'INIT_DONE') {
+          resetInferenceCounters();
+          emit(type);
+        } else if (
+          type === 'DELEGATE_FALLBACK' ||
+          type === 'SYNTHESIS_DONE' ||
+          type === 'AUDIO_CHUNK' ||
+          (typeof type === 'string' && type.endsWith('_RESULT'))
+        ) {
+          emit(type);
+        }
+        return origPostMessage.apply(self, arguments);
+      };
+    }
+  }
+})();`;
+
+function emptyGpuStats() {
+  return {
+    webglPrograms: 0,
+    webglMlPrograms: 0,
+    webglDrawCalls: 0,
+    webglMlDrawCalls: 0,
+    webgpuPipelines: 0,
+    webgpuDispatches: 0,
+    webgpuSubmits: 0,
+  };
+}
+
+function parseGpuAuditLog(text) {
+  if (typeof text !== 'string' || !text.startsWith(GPU_AUDIT_LOG_PREFIX)) return null;
+  const braceIdx = text.indexOf('{', GPU_AUDIT_LOG_PREFIX.length);
+  if (braceIdx < 0) return null;
+  try {
+    return JSON.parse(text.slice(braceIdx));
+  } catch {
+    return null;
+  }
+}
+
+function combineGpuStats(a, b) {
+  const left = a || emptyGpuStats();
+  const right = b || emptyGpuStats();
+  return {
+    webglPrograms: (left.webglPrograms || 0) + (right.webglPrograms || 0),
+    webglMlPrograms: (left.webglMlPrograms || 0) + (right.webglMlPrograms || 0),
+    webglDrawCalls: (left.webglDrawCalls || 0) + (right.webglDrawCalls || 0),
+    webglMlDrawCalls: (left.webglMlDrawCalls || 0) + (right.webglMlDrawCalls || 0),
+    webgpuPipelines: (left.webgpuPipelines || 0) + (right.webgpuPipelines || 0),
+    webgpuDispatches: (left.webgpuDispatches || 0) + (right.webgpuDispatches || 0),
+    webgpuSubmits: (left.webgpuSubmits || 0) + (right.webgpuSubmits || 0),
+  };
+}
+
+/**
+ * Whether real GPU ML work executed during inference: either WebGL2 ML shader
+ * programs issuing draw calls, or WebGPU compute workgroups dispatched and
+ * submitted. Non-ML WebGL2 mask/canvas blits (e.g. DrawingUtils on CPU) and
+ * unused pipeline probes do not count.
+ */
+function hasGpuExecution(stats) {
+  if (!stats) return false;
+  const usedWebGlMl = (stats.webglMlDrawCalls || 0) > 0;
+  const usedWebGpu = (stats.webgpuDispatches || 0) > 0 && (stats.webgpuSubmits || 0) > 0;
+  return usedWebGlMl || usedWebGpu;
+}
+
+function formatGpuStats(stats) {
+  const s = stats || emptyGpuStats();
+  return `webglMlPrograms=${s.webglMlPrograms || 0}, webglMlDrawCalls=${s.webglMlDrawCalls || 0}, webgpuPipelines=${s.webgpuPipelines || 0}, webgpuDispatches=${s.webgpuDispatches || 0}, webgpuSubmits=${s.webgpuSubmits || 0}`;
+}
+
+function checkGpuExecutionRequirement(requestedDelegate, isFallback, gpuStats, fallbackDetails = '') {
+  if (requestedDelegate !== 'GPU') return '';
+  if (isFallback) {
+    return `GPU delegate was requested, but execution fell back to CPU (${fallbackDetails || 'delegate reverted to CPU'})`;
+  }
+  if (!hasGpuExecution(gpuStats)) {
+    return `GPU delegate was requested, but inference ran only on CPU (${formatGpuStats(gpuStats)})`;
+  }
+  return '';
+}
+
 function httpGetStatus(url) {
   return new Promise((resolve) => {
     const req = http.get(url, (res) => {
@@ -541,13 +775,14 @@ async function selectDelegateAndLoadModel(page, targetDelegate, selectValue, tim
   await waitForNoLoadInFlight(page, timeoutMs);
 
   const delegateSelect = page.locator('#delegate-select');
-  if ((await delegateSelect.count()) > 0 && (await delegateSelect.isEnabled().catch(() => false))) {
+  const applyTargetDelegate = async () => {
+    if ((await delegateSelect.count()) === 0 || !(await delegateSelect.isEnabled().catch(() => false))) return;
     const currentDelegate = await delegateSelect.inputValue();
     // The page tries GPU by default. Where its own load already fell back to
     // CPU (the warning is shown and the select went back to CPU), GPU is not
     // asked for again: the outcome is known, and the Audio Transcriber and
     // Text to Speech pages never finish the load that follows a second failed
-    // GPU attempt (issue #99). The case is then reported as a CPU fallback,
+    // GPU attempt (issue #99). The case is then failed as a CPU fallback,
     // like any other GPU request that ended on CPU.
     const alreadyFellBack =
       targetDelegate === 'GPU' && currentDelegate === 'CPU' && Boolean(await readText(page, '#fallback-warning'));
@@ -555,7 +790,9 @@ async function selectDelegateAndLoadModel(page, targetDelegate, selectValue, tim
       await delegateSelect.selectOption(targetDelegate);
       await waitForNoLoadInFlight(page, timeoutMs);
     }
-  }
+  };
+
+  await applyTargetDelegate();
 
   const currentVal = await select.inputValue();
   if (currentVal !== selectValue) {
@@ -563,6 +800,13 @@ async function selectDelegateAndLoadModel(page, targetDelegate, selectValue, tim
     // Let the selector finish its async cache lookup for the newly chosen model
     // so a cached large model's auto-load does not race with clicking Load.
     await waitForModelSelectorSettled(page, Math.min(timeoutMs, 30000), selectValue);
+    // Switching from a CPU-only model (where #delegate-select was disabled) to a
+    // GPU-capable model re-enables #delegate-select; apply targetDelegate before
+    // clicking Load when no auto-load is already in flight.
+    const stateAfterSelect = await readLoadState(page, selectValue);
+    if (!stateAfterSelect || !isLoadInFlight(stateAfterSelect)) {
+      await applyTargetDelegate();
+    }
   }
 
   // Wait until the chosen option reports loaded OR an error status appears. A
@@ -579,6 +823,10 @@ async function selectDelegateAndLoadModel(page, targetDelegate, selectValue, tim
     },
     { page, timeoutMs, description: `model ${selectValue} (${targetDelegate}) to finish loading` }
   );
+
+  // If the newly selected model auto-loaded (e.g. from cache) before #delegate-select
+  // could be updated, switch to targetDelegate now and wait for the reload.
+  await applyTargetDelegate();
 }
 
 async function ensureVisionReadyForImage(page, timeoutMs) {
@@ -1032,6 +1280,9 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
       await page.waitForTimeout(500);
       await waitUntilReady();
     }
+    // Main-thread task: clear inference counters after model load so GPU
+    // execution reflects only the selected model's actual embeddings.
+    await page.evaluate(() => window.__mpResetGpuInferenceCounters?.()).catch(() => {});
     const runs = [];
     for (const run of plan.runs) {
       // Set each slot to text or to a sample photo from its gallery.
@@ -1073,6 +1324,9 @@ async function runSingleCheck(page, baseUrl, testCase, { screenshotDir, timeoutS
   } else if (testCase.kind === 'semantic_retriever') {
     const btnIndex = page.locator('#btn-index');
     await waitForCondition(async () => await btnIndex.isEnabled(), { page, timeoutMs: 20000, description: 'btn-index enabled' });
+    // Main-thread task: clear inference counters after model load so GPU
+    // execution reflects only the selected model's indexing and search.
+    await page.evaluate(() => window.__mpResetGpuInferenceCounters?.()).catch(() => {});
     await btnIndex.click();
     const queryInput = page.locator('#query-input');
     await waitForCondition(async () => await queryInput.isEnabled(), {
@@ -1461,6 +1715,19 @@ async function cmdRunDomain(args) {
       viewport: { width: 1440, height: 960 },
     });
     await context.route('**/favicon.ico', (route) => route.fulfill({ status: 204, body: '' }));
+    await context.addInitScript(GPU_EXECUTION_PROBE_SCRIPT);
+    await context.route(/\/assets\/.*\.worker-[^/]+\.js$/, async (route) => {
+      const response = await route.fetch();
+      if (response.status() >= 400) {
+        await route.fulfill({ response });
+        return;
+      }
+      const body = await response.text();
+      await route.fulfill({
+        response,
+        body: `${GPU_EXECUTION_PROBE_SCRIPT}\n${body}`,
+      });
+    });
     page = context.pages()[0] || (await context.newPage());
   };
 
@@ -1484,9 +1751,15 @@ async function cmdRunDomain(args) {
       const consoleErrors = [];
       const localNetErrors = [];
       const externalNetErrors = [];
+      let workerGpuStats = null;
 
       const onPageError = (err) => pageErrors.push(err?.message || String(err));
       const onConsole = (msg) => {
+        if (msg.type() === 'log' && msg.text().startsWith(GPU_AUDIT_LOG_PREFIX)) {
+          const parsed = parseGpuAuditLog(msg.text());
+          if (parsed) workerGpuStats = parsed;
+          return;
+        }
         if (msg.type() !== 'error' || isBenignMediaPipeCppError(msg.text())) return;
         // A dropped connection to another host (fonts, a model CDN) is a network
         // problem, not a task error: it is reported with the case but does not
@@ -1529,8 +1802,23 @@ async function cmdRunDomain(args) {
           const combined = [...pageErrors, ...consoleErrors, ...localNetErrors].join(' | ');
           throw new Error(`Runtime errors detected: ${combined}`);
         }
+        const mainGpuStats = await page.evaluate(() => window.__mpGpuAudit || null).catch(() => null);
+        const gpuStats = combineGpuStats(workerGpuStats, mainGpuStats);
+        const gpuError = checkGpuExecutionRequirement(
+          testCase.delegate,
+          res.status === 'FALLBACK_CPU',
+          gpuStats,
+          res.details
+        );
         const verification = res.verification;
         const passedChecks = verification.checks.filter((c) => c.pass).length;
+        const status = gpuError ? 'FAIL' : resolveStatus(res.status, verification);
+        const actualDelegate =
+          gpuError && res.status !== 'FALLBACK_CPU' ? 'CPU (no GPU execution)' : res.actualDelegate;
+        const errors = [
+          gpuError,
+          verification.status === VERIFICATION.FAILED ? `Output verification failed: ${verification.reason}` : '',
+        ].filter(Boolean);
         resultRow = {
           id: testCase.id,
           domain: testCase.domain,
@@ -1538,16 +1826,17 @@ async function cmdRunDomain(args) {
           modelId: testCase.modelId,
           mode: testCase.mode,
           requestedDelegate: testCase.delegate,
-          actualDelegate: res.actualDelegate,
-          status: resolveStatus(res.status, verification),
+          actualDelegate,
+          status,
           durationMs: Date.now() - startMs,
           inferenceTimeText: res.inferenceTimeText,
           details:
             externalNetErrors.length > 0
               ? `${res.details} | external request failed: ${[...new Set(externalNetErrors)].join(', ')}`
               : res.details,
-          error: verification.status === VERIFICATION.FAILED ? `Output verification failed: ${verification.reason}` : '',
+          error: errors.join(' | '),
           screenshot: res.screenshot,
+          gpuExecution: gpuStats,
           verification: {
             status: verification.status,
             summary:
@@ -2104,6 +2393,98 @@ function selfTestVerifiers(allCases) {
     isBenignAbortedWasmRequest('https://other.example/wasm/decision_wasm_module_internal.wasm', 'net::ERR_ABORTED', origin),
     false
   );
+
+  // GPU execution probe parses cleanly and enforces real GPU work for GPU cases.
+  new Function(GPU_EXECUTION_PROBE_SCRIPT);
+  assert.deepEqual(
+    parseGpuAuditLog(
+      `${GPU_AUDIT_LOG_PREFIX}DETECT_RESULT {"webglPrograms":45,"webglMlPrograms":44,"webglDrawCalls":465,"webglMlDrawCalls":464,"webgpuPipelines":0,"webgpuDispatches":0,"webgpuSubmits":0}`
+    ),
+    {
+      webglPrograms: 45,
+      webglMlPrograms: 44,
+      webglDrawCalls: 465,
+      webglMlDrawCalls: 464,
+      webgpuPipelines: 0,
+      webgpuDispatches: 0,
+      webgpuSubmits: 0,
+    }
+  );
+  assert.equal(parseGpuAuditLog('ordinary console message'), null);
+  assert.equal(hasGpuExecution(null), false);
+  assert.equal(hasGpuExecution(emptyGpuStats()), false);
+  // DrawingUtils overlay blit on CPU has WebGL2 programs/draws but zero ML draws.
+  assert.equal(
+    hasGpuExecution({ webglPrograms: 1, webglMlPrograms: 0, webglDrawCalls: 2, webglMlDrawCalls: 0 }),
+    false
+  );
+  // Previously compiled ML shaders with zero ML draw calls after INIT_DONE do not count.
+  assert.equal(
+    hasGpuExecution({ webglPrograms: 27, webglMlPrograms: 27, webglDrawCalls: 0, webglMlDrawCalls: 0 }),
+    false
+  );
+  // WebGL2 ML inference (full or partial GPU delegation) passes.
+  assert.equal(
+    hasGpuExecution({ webglPrograms: 24, webglMlPrograms: 23, webglDrawCalls: 223, webglMlDrawCalls: 222 }),
+    true
+  );
+  // WebGPU compute inference passes, but pipeline probing with zero dispatches/submits fails.
+  assert.equal(hasGpuExecution({ webgpuPipelines: 10, webgpuDispatches: 0, webgpuSubmits: 0 }), false);
+  assert.equal(hasGpuExecution({ webgpuPipelines: 270, webgpuDispatches: 3580, webgpuSubmits: 22 }), true);
+  assert.equal(
+    hasGpuExecution(
+      combineGpuStats(
+        { webglPrograms: 0, webglMlPrograms: 0, webglDrawCalls: 0, webglMlDrawCalls: 0 },
+        { webgpuPipelines: 176, webgpuDispatches: 3718, webgpuSubmits: 165 }
+      )
+    ),
+    true
+  );
+  assert.equal(checkGpuExecutionRequirement('CPU', false, emptyGpuStats()), '');
+  assert.equal(
+    checkGpuExecutionRequirement('GPU', false, { webglMlPrograms: 25, webglMlDrawCalls: 121 }),
+    ''
+  );
+  assert.match(
+    checkGpuExecutionRequirement('GPU', false, emptyGpuStats()),
+    /ran only on CPU/
+  );
+  assert.match(
+    checkGpuExecutionRequirement('GPU', true, { webgpuDispatches: 10, webgpuSubmits: 1 }, 'WebGPU unavailable'),
+    /fell back to CPU.*WebGPU unavailable/
+  );
+
+  // CPU-only tasks/models never schedule GPU cases; GPU-capable models always include GPU.
+  const delegatesByTaskModel = new Map();
+  for (const c of allCases) {
+    const key = `${c.task}::${c.modelId}`;
+    if (!delegatesByTaskModel.has(key)) delegatesByTaskModel.set(key, new Set());
+    delegatesByTaskModel.get(key).add(c.delegate);
+  }
+  for (const cpuOnlyKey of [
+    'text_classifier::bert_classifier',
+    'text_classifier::average_word_classifier',
+    'text_embedder::universal_sentence_encoder',
+    'text_embedder::embedding_gemma_v1',
+    'language_detector::language_detector',
+    'audio_classifier::yamnet',
+    'text_to_speech::pocket_tts_en',
+    'text_to_speech::pocket_tts',
+    'text_to_speech::phonon_31m_en',
+  ]) {
+    assert.deepEqual(delegatesByTaskModel.get(cpuOnlyKey), new Set(['CPU']), `${cpuOnlyKey} must be CPU-only`);
+  }
+  for (const gpuCapableKey of [
+    'text_to_speech::kokoro_82m',
+    'text_to_speech::kokoro_82m_cpu',
+    'audio_transcriber::parakeet_tdt_v3',
+    'object_detector::efficientdet_lite0',
+    'face_landmarker::face_landmarker',
+    'universal_embedder::embeddinggemma2_text_vision_440m',
+    'decision_maker::embeddinggemma2_text_vision_440m',
+  ]) {
+    assert.ok(delegatesByTaskModel.get(gpuCapableKey)?.has('GPU'), `${gpuCapableKey} must include GPU`);
+  }
 
   // A case without an expectation is reported as unverified, never as verified.
   expectStatus('no expectation', null, { hook: detection('dog', 0.84, dogBox) }, VERIFICATION.UNVERIFIED);

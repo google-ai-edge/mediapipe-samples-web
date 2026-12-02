@@ -194,6 +194,28 @@ test.describe('Text to Speech Task', () => {
 
     // Should not trigger model download while model is not yet requested
     await expect(page.locator('#status-message')).toHaveText('Model not loaded');
+
+    // Selecting CPU-only models (PocketTTS, Phonon) locks delegate to CPU-only;
+    // switching back to Kokoro re-enables GPU/CPU selection and restores preference.
+    const modelSelect = page.locator('#model-selector-container-standard-select');
+    await delegateSelect.selectOption('CPU');
+    for (const cpuModel of ['pocket_tts_en', 'pocket_tts', 'phonon_31m_en']) {
+      await modelSelect.selectOption(cpuModel);
+      await expect(delegateSelect).toBeDisabled();
+      await expect(delegateSelect).toHaveValue('CPU');
+      await expect(delegateSelect.locator('option')).toHaveCount(1);
+    }
+    await modelSelect.selectOption('kokoro_82m_cpu');
+    await expect(delegateSelect).toBeEnabled();
+    await expect(delegateSelect).toHaveValue('CPU');
+    await expect(delegateSelect.locator('option')).toHaveCount(2);
+
+    await delegateSelect.selectOption('GPU');
+    await modelSelect.selectOption('pocket_tts_en');
+    await expect(delegateSelect).toBeDisabled();
+    await modelSelect.selectOption('kokoro_82m');
+    await expect(delegateSelect).toBeEnabled();
+    await expect(delegateSelect).toHaveValue('GPU');
   });
 
   test('should render output controls and waveform layout', async ({ page }) => {
