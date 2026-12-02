@@ -29,6 +29,8 @@ export interface HostedModel {
   url: string;
   fileName: string;
   description?: string;
+  /** Whether this model delegates inference to GPU when GPU is selected (defaults to true). */
+  supportsGpu?: boolean;
 }
 
 export const EMBEDDING_GEMMA_2_TEXT_270M: HostedModel = {
@@ -94,6 +96,8 @@ export const POCKET_TTS_EN: HostedModel = {
   url: 'https://huggingface.co/litert-community/pocket-tts',
   fileName: 'pocket_tts_en_int8.litertlm',
   description: 'English',
+  // Uses native C++ CPU kernels only (no WebGPU delegation).
+  supportsGpu: false,
 };
 
 export const POCKET_TTS_MULTILINGUAL: HostedModel = {
@@ -102,6 +106,8 @@ export const POCKET_TTS_MULTILINGUAL: HostedModel = {
   url: 'https://huggingface.co/litert-community/pocket-tts',
   fileName: 'pocket_tts_int8.litertlm',
   description: '7 languages',
+  // Uses native C++ CPU kernels only (no WebGPU delegation).
+  supportsGpu: false,
 };
 
 export const PHONON_31M_EN: HostedModel = {
@@ -110,6 +116,8 @@ export const PHONON_31M_EN: HostedModel = {
   url: 'https://huggingface.co/litert-community/phonon-31m-en',
   fileName: 'phonon_int8.litertlm',
   description: 'English',
+  // Uses native C++ CPU kernels only (no WebGPU delegation).
+  supportsGpu: false,
 };
 
 /** TTS models published on the LiteRT Hugging Face community. */

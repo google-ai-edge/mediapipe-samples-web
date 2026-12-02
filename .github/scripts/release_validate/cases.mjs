@@ -189,9 +189,10 @@ export const TASK_DEFINITIONS = [
     models: [
       { id: 'kokoro_82m', selectValue: 'kokoro_82m', large: true },
       { id: 'kokoro_82m_cpu', selectValue: 'kokoro_82m_cpu', large: true },
-      { id: 'pocket_tts_en', selectValue: 'pocket_tts_en', large: true },
-      { id: 'pocket_tts', selectValue: 'pocket_tts', large: true },
-      { id: 'phonon_31m_en', selectValue: 'phonon_31m_en', large: true },
+      // PocketTTS and Phonon run native C++ CPU kernels only (no WebGPU delegation).
+      { id: 'pocket_tts_en', selectValue: 'pocket_tts_en', large: true, delegates: ['CPU'] },
+      { id: 'pocket_tts', selectValue: 'pocket_tts', large: true, delegates: ['CPU'] },
+      { id: 'phonon_31m_en', selectValue: 'phonon_31m_en', large: true, delegates: ['CPU'] },
     ],
   },
 
@@ -348,7 +349,7 @@ export function buildValidationMatrix({ domain = '', taskFilter = '', includeLar
 
     for (const model of def.models) {
       if (!includeLargeModels && model.large) continue;
-      for (const delegate of def.delegates) {
+      for (const delegate of model.delegates ?? def.delegates) {
         for (const mode of def.modes) {
           if (def.kind === 'dino_game' && mode === 'image-tap' && !model.supportsVision) {
             continue;

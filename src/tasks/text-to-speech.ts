@@ -135,6 +135,8 @@ function summarizeSamples(chunks: Float32Array[]): Record<string, unknown> {
 class TextToSpeechTask extends BaseTask {
   private voices: VoiceInfo[] = [];
   private speakingRate = 1.0;
+  /** User's chosen delegate for GPU-capable models; restored when switching back from a CPU-only model. */
+  private preferredDelegate: 'CPU' | 'GPU' = 'GPU';
 
   // Request state
   private requestId = 0;
@@ -218,6 +220,15 @@ class TextToSpeechTask extends BaseTask {
     this.modelSelector?.updateOptions(
       TTS_MODELS.map((m) => ({ label: m.name, value: m.id, isDefault: m.id === DEFAULT_MODEL.id }))
     );
+
+    const stdSelect = document.getElementById('model-selector-container-standard-select') as HTMLSelectElement | null;
+    stdSelect?.addEventListener('change', () => {
+      this.syncDelegateSelectForModel(stdSelect.value);
+    });
+    const uploadInput = document.getElementById('model-selector-container-file-input') as HTMLInputElement | null;
+    uploadInput?.addEventListener('change', () => {
+      if (uploadInput.files?.length) this.syncDelegateSelectForModel('custom');
+    });
 
     this.sampleChips = Array.from(document.querySelectorAll<HTMLButtonElement>('#tts-samples .sample-chip'));
     this.sampleChips.forEach((chip) => {
@@ -306,7 +317,56 @@ class TextToSpeechTask extends BaseTask {
     };
   }
 
+  private modelSupportsGpu(modelId: string): boolean {
+    if (modelId === 'custom') return true;
+    const model = TTS_MODELS.find((m) => m.id === modelId);
+    return model?.supportsGpu !== false;
+  }
+
+  /**
+   * Locks `#delegate-select` to CPU-only for models that have no WebGPU
+   * delegation (PocketTTS, Phonon) and re-enables GPU/CPU selection for
+   * GPU-capable models (Kokoro, custom uploads).
+   */
+  private syncDelegateSelectForModel(modelId: string) {
+    const delegateSelect = document.getElementById('delegate-select') as HTMLSelectElement | null;
+    if (!this.modelSupportsGpu(modelId)) {
+      this.currentDelegate = 'CPU';
+      if (delegateSelect) {
+        delegateSelect.innerHTML = '<option value="CPU" selected>CPU</option>';
+        delegateSelect.value = 'CPU';
+        delegateSelect.disabled = true;
+      }
+      document.getElementById('fallback-warning')?.remove();
+    } else {
+      this.currentDelegate = this.preferredDelegate;
+      if (delegateSelect) {
+        if (delegateSelect.disabled || delegateSelect.options.length < 2) {
+          delegateSelect.innerHTML = '<option value="GPU">GPU</option><option value="CPU">CPU</option>';
+        }
+        delegateSelect.disabled = false;
+        delegateSelect.value = this.currentDelegate;
+      }
+    }
+  }
+
+  protected override setupDelegateSelect() {
+    const delegateSelect = document.getElementById('delegate-select') as HTMLSelectElement;
+    if (delegateSelect) {
+      delegateSelect.addEventListener('change', async () => {
+        const selected = delegateSelect.value as 'GPU' | 'CPU';
+        if (this.modelSupportsGpu(this.modelSelector?.getSelectedValue() ?? this.currentModel)) {
+          this.preferredDelegate = selected;
+        }
+        this.currentDelegate = selected;
+        if (this.modelRequested) await this.initializeTask();
+      });
+    }
+    this.syncDelegateSelectForModel(this.modelSelector?.getSelectedValue() ?? this.currentModel);
+  }
+
   protected override async initializeTask(): Promise<void> {
+    this.syncDelegateSelectForModel(this.currentModel);
     this.stop(/*clearPendingSpeak=*/ false);
     this.setActionsEnabled(false);
     this.voiceSelect.disabled = true;
