@@ -376,13 +376,21 @@ class TextToSpeechTask extends BaseTask {
   protected override handleInitDone(data?: any) {
     super.handleInitDone(data);
     if (!this.isWorkerReady) return;
-    this.populateVoices(data?.voices ?? []);
+    this.populateVoices(this.filterVoicesForModel(data?.voices ?? []));
     this.setActionsEnabled(true);
     if (this.pendingSpeakSentenceIdx !== undefined) {
       const idx = this.pendingSpeakSentenceIdx;
       this.pendingSpeakSentenceIdx = undefined;
       this.synthesize('STREAM', idx);
     }
+  }
+
+  private filterVoicesForModel(voices: VoiceInfo[]): VoiceInfo[] {
+    const langs = TTS_MODELS.find((m) => m.id === this.currentModel)?.supportedLanguages;
+    if (!langs || langs.length === 0) return voices;
+    const allowed = new Set(langs.map((l) => l.toLowerCase()));
+    const filtered = voices.filter((v) => allowed.has((v.locale ?? '').split(/[-_]/)[0].toLowerCase()));
+    return filtered.length > 0 ? filtered : voices;
   }
 
   protected override handleWorkerMessage(event: MessageEvent) {

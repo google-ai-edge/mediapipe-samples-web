@@ -38,19 +38,19 @@ export type DecisionModelPanelHandle = (() => void) & {
  */
 export function mountDecisionModelPanel(
   modelContainer: HTMLElement,
-  initialModality: 'text' | 'vision' = 'text'
+  initialModality: 'text' | 'vision' = 'text',
+  options: { includeDecisionMakerOnly?: boolean } = {}
 ): DecisionModelPanelHandle {
   modelContainer.innerHTML = MODEL_PANEL_HTML;
 
   const getOptionsForModality = (modality: 'text' | 'vision') => {
     const entries = Object.entries(DECISION_MODELS).filter(
-      ([, m]) => !m.unsupported && (modality !== 'vision' || Boolean(m.supportsVision))
+      ([, m]) =>
+        !m.unsupported &&
+        (modality !== 'vision' || Boolean(m.supportsVision)) &&
+        (options.includeDecisionMakerOnly || !m.decisionMakerOnly)
     );
-    if (
-      modality === 'vision' &&
-      !entries.some(([value]) => value === decisionRuntime.modelName) &&
-      entries.length > 0
-    ) {
+    if (!entries.some(([value]) => value === decisionRuntime.modelName) && entries.length > 0) {
       decisionRuntime.modelName = entries[0][0];
     }
     return entries.map(([value, m]) => ({

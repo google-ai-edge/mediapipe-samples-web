@@ -30,6 +30,7 @@ import {
   EMBEDDING_GEMMA_2_740M,
   EMBEDDING_GEMMA_2_TEXT_270M,
   EMBEDDING_GEMMA_2_TEXT_VISION_440M,
+  LAYA_S256,
 } from './model-registry';
 
 /**
@@ -39,7 +40,15 @@ import {
  */
 export const DECISION_MODELS: Record<
   string,
-  { label: string; file: string; url?: string; unsupported?: boolean; supportsVision?: boolean }
+  {
+    label: string;
+    file: string;
+    url?: string;
+    unsupported?: boolean;
+    supportsVision?: boolean;
+    /** When true, only listed in the main Decision Maker playground (not Dino Game). */
+    decisionMakerOnly?: boolean;
+  }
 > = {
   embeddinggemma2_270m: {
     label: EMBEDDING_GEMMA_2_TEXT_270M.name,
@@ -59,6 +68,13 @@ export const DECISION_MODELS: Record<
     file: EMBEDDING_GEMMA_2_740M.fileName,
     url: EMBEDDING_GEMMA_2_740M.url,
     supportsVision: true,
+  },
+  laya_s256: {
+    label: LAYA_S256.name,
+    file: LAYA_S256.fileName,
+    url: LAYA_S256.url,
+    // Kept in the main Decision Maker playground; hidden from Dino Game (#97).
+    decisionMakerOnly: true,
   },
 };
 

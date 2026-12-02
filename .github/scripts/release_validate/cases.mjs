@@ -275,6 +275,8 @@ export const TASK_DEFINITIONS = [
       { id: 'embeddinggemma2_270m', selectValue: 'embeddinggemma2_270m', large: true },
       { id: 'embeddinggemma2_text_vision_440m', selectValue: 'embeddinggemma2_text_vision_440m', large: true },
       { id: 'embeddinggemma2_740m', selectValue: 'embeddinggemma2_740m', large: true },
+      // laya_s256 is exposed in the Decision Maker UI but excluded from output
+      // verification until issue #97 is resolved.
     ],
   },
   {

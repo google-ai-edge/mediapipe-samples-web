@@ -440,4 +440,91 @@ test.describe('Text to Speech Interactive Flows', () => {
     await page.click('#tts-stop-btn');
     await expect(page.locator('#tts-transcript')).toHaveText('Edited while streaming.');
   });
+
+  test('should list only English voices for PocketTTS English while keeping all languages for multilingual PocketTTS', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const OrigWorker = window.Worker;
+      class MockTtsWorker {
+        onmessage: ((e: MessageEvent) => void) | null = null;
+        onerror: ((e: ErrorEvent) => void) | null = null;
+        constructor(url: string | URL, opts?: WorkerOptions) {
+          if (!String(url).includes('text-to-speech')) {
+            return new OrigWorker(url, opts) as any;
+          }
+          (window as any).__ttsWorkerInstance = this;
+        }
+        postMessage() {}
+        terminate() {}
+        addEventListener() {}
+        removeEventListener() {}
+        dispatchEvent() {
+          return true;
+        }
+      }
+      (window as any).Worker = MockTtsWorker;
+    });
+
+    const pocketVoices = [
+      {
+        voiceId: 'alba',
+        displayName: 'PocketTTS Alba (en-US)',
+        locale: 'en-US',
+        sampleRateHz: 24000,
+        isDownloaded: true,
+      },
+      {
+        voiceId: 'marius',
+        displayName: 'PocketTTS Marius (en-US)',
+        locale: 'en-US',
+        sampleRateHz: 24000,
+        isDownloaded: true,
+      },
+      {
+        voiceId: 'estelle',
+        displayName: 'PocketTTS Estelle (fr-FR)',
+        locale: 'fr-FR',
+        sampleRateHz: 24000,
+        isDownloaded: true,
+      },
+      {
+        voiceId: 'juergen',
+        displayName: 'PocketTTS Juergen (de-DE)',
+        locale: 'de-DE',
+        sampleRateHz: 24000,
+        isDownloaded: true,
+      },
+    ];
+
+    await page.goto('/#/audio/text_to_speech');
+    await page.waitForLoadState('domcontentloaded');
+
+    const modelSelect = page.locator('#model-selector-container-standard-select');
+    await modelSelect.selectOption('pocket_tts_en');
+    await page.click('#model-selector-container-standard-load-btn');
+    await page.evaluate((voices) => {
+      (window as any).__ttsWorkerInstance.onmessage({
+        data: { type: 'INIT_DONE', modelName: 'pocket_tts_en', delegate: 'CPU', voices },
+      });
+    }, pocketVoices);
+
+    const voiceSelect = page.locator('#voice-select');
+    await expect(voiceSelect.locator('optgroup')).toHaveCount(1);
+    await expect(voiceSelect.locator('optgroup').first()).toHaveAttribute('label', 'en-US');
+    await expect(voiceSelect.locator('option')).toHaveCount(2);
+    await expect(voiceSelect).toHaveValue('alba');
+
+    // Multilingual PocketTTS keeps all languages returned by the worker.
+    await modelSelect.selectOption('pocket_tts');
+    await page.click('#model-selector-container-standard-load-btn');
+    await page.evaluate((voices) => {
+      (window as any).__ttsWorkerInstance.onmessage({
+        data: { type: 'INIT_DONE', modelName: 'pocket_tts', delegate: 'CPU', voices },
+      });
+    }, pocketVoices);
+
+    await expect(voiceSelect.locator('optgroup')).toHaveCount(3);
+    await expect(voiceSelect.locator('option')).toHaveCount(4);
+  });
 });
