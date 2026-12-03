@@ -9,20 +9,20 @@ importers:
   .:
     dependencies:
       '@mediapipe/tasks-audio':
-        specifier: ^1.2.3
-        version: 1.2.3
+        specifier: ^1.3.0
+        version: 1.3.0
       '@mediapipe/tasks-decision':
-        specifier: ^1.2.3
-        version: 1.2.3
+        specifier: ^1.3.0
+        version: 1.3.0
       '@mediapipe/tasks-retrieval':
-        specifier: ^1.2.3
-        version: 1.2.3
+        specifier: ^1.3.0
+        version: 1.3.0
       '@mediapipe/tasks-text':
-        specifier: ^1.2.3
-        version: 1.2.3
+        specifier: ^1.3.0
+        version: 1.3.0
       '@mediapipe/tasks-vision':
-        specifier: ^1.2.3
-        version: 1.2.3
+        specifier: ^1.3.0
+        version: 1.3.0
       mediapipe-od-ts:
         specifier: 'link:'
         version: 'link:'
@@ -46,14 +46,14 @@ importers:
         specifier: ^17.6.3
         version: 17.6.3
       prettier:
-        specifier: ^3.10.1
-        version: 3.10.1
+        specifier: ^3.10.2
+        version: 3.10.2
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
       vite:
-        specifier: ^8.4.0
-        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1)
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1)
 
 packages:
 
@@ -213,20 +213,20 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@mediapipe/tasks-audio@1.2.3':
-    resolution: {integrity: sha512-GAJ/6BcnX8RDCwJgug76vBBKr3qEu1PbfRB8rB1bemHhEbUu8ikNMLJU84ZAnnBuA/1iaJwRE7I3wjeJuHRPSQ==}
+  '@mediapipe/tasks-audio@1.3.0':
+    resolution: {integrity: sha512-FYD9K5cU3Z8qRtSJ+VPcgdOyVRkFD1DHgHKRu2iBa+Y07gBJ3/6GGP2kY3SjcmgnXw+uch+RBN0Sc3dNQ6MdfA==}
 
-  '@mediapipe/tasks-decision@1.2.3':
-    resolution: {integrity: sha512-5Yve4FzQWJ0moTf/xXJn0wXuzpAmSnyZ5ISN7ozuBbXoPQ1LkAoqCj39jvFt8p314rogDWr7X3Ma2s0a7hFzmA==}
+  '@mediapipe/tasks-decision@1.3.0':
+    resolution: {integrity: sha512-virtjBFuNIU/FyFo123B9oannn8YKQlTg2/auep8QX52B1T6f4CYdsXMU8lOZe6hpD+BCpkBj/LUX1Xxpd6pIg==}
 
-  '@mediapipe/tasks-retrieval@1.2.3':
-    resolution: {integrity: sha512-lsSlcgSUFrgLMfqaKlcXF06mOFcteCmOjrBBteeOSVxwLodZ1jkzFD0pINHVHihZnq1XVBpyK/ckwIWtrF889A==}
+  '@mediapipe/tasks-retrieval@1.3.0':
+    resolution: {integrity: sha512-brDsg7b474k1+T6d5SbokNZAH/hT1wgC7loAqbdFHEiGPigJmUsxPmz3FPf3HwS56kJM0RUXNtIkcpgimTgNug==}
 
-  '@mediapipe/tasks-text@1.2.3':
-    resolution: {integrity: sha512-iHJ7dLpqdmFQo+x+tpm9LA8UgvmKnMPN/ZWNMc9Iso5/fQLyLxdMuq8Qw0ypWncBmvDHEYvPiSow++y3pYAOxA==}
+  '@mediapipe/tasks-text@1.3.0':
+    resolution: {integrity: sha512-p7wAvKan/Hx5o2FuweIPOPGBa1z5y4A+TulmH1o62u4cDTjItN9gLrLUjtKXWQoBw780RG+9Cy+kTF61r/tJew==}
 
-  '@mediapipe/tasks-vision@1.2.3':
-    resolution: {integrity: sha512-sxJyfhbN+EamexhaaCmUlw7v8vWWMum7VDsORe6d4c8Dk/xlI4qiIgoSw9cE9hpvYhVRRVLIA8y605FbqWkNeQ==}
+  '@mediapipe/tasks-vision@1.3.0':
+    resolution: {integrity: sha512-o6WLaHNBATRfbPJxK/gtsE8qpl4FWyyXNnDBERwRWymZ7Ep+/IcDdvj9hq0OYxotTgW1g8c2HCPRJwkFRVD1qA==}
 
   '@oxc-project/types@0.160.0':
     resolution: {integrity: sha512-gw4k9syEmnckbOgw2A2FU1TBDdX9hfwV9jEn/uio65pguPzwWiXQS3OIJDMEhv9m06tj9XiEe6RoD0YA+LgreA==}
@@ -620,8 +620,8 @@ packages:
     resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
     engines: {node: ^10 || ^12 || >=14}
 
-  prettier@3.10.1:
-    resolution: {integrity: sha512-70vp3ZUYoPlFbF9uiTdXHUUCGEIp7d4+6p+8DYbkm2jP7x/3i/paXVF6dopSI3zd/CEitrZN1rc4i85xWmmXlg==}
+  prettier@3.10.2:
+    resolution: {integrity: sha512-VQGIFOC0JNYLvfT57+Tre9wvgpc1Njx0JcnTDwRD6IFQGPTfPMghvi2A7gSwa/I0emKTK4KpBIN4mWYHyCDNDQ==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -654,8 +654,8 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
-  vite@8.4.0:
-    resolution: {integrity: sha512-X2nUJg+9cutlz3hzqyO6p+WTwk9H257DjwAEf9EQYUFrQbDItmetadi9gYmb+l7VDy4r3VXLUnmLTwuPmzejDw==}
+  vite@8.4.1:
+    resolution: {integrity: sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -782,15 +782,15 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@mediapipe/tasks-audio@1.2.3': {}
+  '@mediapipe/tasks-audio@1.3.0': {}
 
-  '@mediapipe/tasks-decision@1.2.3': {}
+  '@mediapipe/tasks-decision@1.3.0': {}
 
-  '@mediapipe/tasks-retrieval@1.2.3': {}
+  '@mediapipe/tasks-retrieval@1.3.0': {}
 
-  '@mediapipe/tasks-text@1.2.3': {}
+  '@mediapipe/tasks-text@1.3.0': {}
 
-  '@mediapipe/tasks-vision@1.2.3': {}
+  '@mediapipe/tasks-vision@1.3.0': {}
 
   '@oxc-project/types@0.160.0': {}
 
@@ -1065,7 +1065,7 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.3.0
 
-  prettier@3.10.1: {}
+  prettier@3.10.2: {}
 
   rolldown@1.3.4:
     dependencies:
@@ -1125,7 +1125,7 @@ snapshots:
 
   undici-types@8.9.0: {}
 
-  vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1):
+  vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7

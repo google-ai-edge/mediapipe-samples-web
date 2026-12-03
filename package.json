@@ -16,11 +16,11 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@mediapipe/tasks-audio": "^1.2.3",
-    "@mediapipe/tasks-decision": "^1.2.3",
-    "@mediapipe/tasks-retrieval": "^1.2.3",
-    "@mediapipe/tasks-text": "^1.2.3",
-    "@mediapipe/tasks-vision": "^1.2.3",
+    "@mediapipe/tasks-audio": "^1.3.0",
+    "@mediapipe/tasks-decision": "^1.3.0",
+    "@mediapipe/tasks-retrieval": "^1.3.0",
+    "@mediapipe/tasks-text": "^1.3.0",
+    "@mediapipe/tasks-vision": "^1.3.0",
     "mediapipe-od-ts": "link:"
   },
   "devDependencies": {
@@ -30,9 +30,9 @@
     "eslint-plugin-html": "^8.2.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0"
+    "vite": "^8.4.1"
   },
   "lint-staged": {
     "src/**/*.{ts,html,css}": "prettier --write"
