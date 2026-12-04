@@ -80,6 +80,20 @@ export function buildChromeLaunchArgs(extra: string[] = []): string[] {
   ];
 }
 
+export function configuredBrowserChannel(): string | undefined {
+  const channel = process.env.PLAYWRIGHT_CHANNEL?.trim();
+  return channel ? channel : undefined;
+}
+
+export function describeMissingHardwareGpu(webglRenderer: string, webgpuAdapter: string): string | null {
+  const webgl = (webglRenderer || '').trim();
+  const webgpu = (webgpuAdapter || '').trim();
+  const badWebgl = !webgl || /swiftshader|llvmpipe|software|unavailable/i.test(webgl);
+  const badWebgpu = !webgpu || /\(software\)|unavailable|error:/i.test(webgpu);
+  if (!badWebgl && !badWebgpu) return null;
+  return `webglRenderer="${webgl}", webgpuAdapter="${webgpu}"`;
+}
+
 export interface BrowserCapabilities {
   browserVersion: string;
   webglRenderer: string;
@@ -88,13 +102,21 @@ export interface BrowserCapabilities {
   hasWebGPU: boolean;
   headless: boolean;
   launchArgs: string[];
-  channel?: 'chrome';
+  channel?: string;
 }
 
 async function launchPersistentWithFallback(
   userDataDir: string,
   options: Parameters<typeof chromium.launchPersistentContext>[1]
-): Promise<{ context: BrowserContext; channel?: 'chrome' }> {
+): Promise<{ context: BrowserContext; channel?: string }> {
+  const explicitChannel = configuredBrowserChannel();
+  if (explicitChannel) {
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      ...options,
+      channel: explicitChannel,
+    });
+    return { context, channel: explicitChannel };
+  }
   try {
     const context = await chromium.launchPersistentContext(userDataDir, {
       ...options,
@@ -246,6 +268,7 @@ export function buildEnvironmentInfo(caps: BrowserCapabilities): Record<string, 
   return {
     mediapipeVersion: uniqueVersions.length === 1 ? uniqueVersions[0] : uniqueVersions.join(', ') || 'unknown',
     browserVersion: caps.browserVersion,
+    ...(caps.channel ? { browserChannel: caps.channel } : {}),
     webglRenderer: caps.webglRenderer,
     webgpuAdapter: caps.webgpuAdapter,
     gpuMode: useHardwareGpu() ? 'hardware' : 'software',
@@ -1124,6 +1147,45 @@ export async function runSpecCase(
   let fallbackDetails = '';
   const runs: SpecObservationRun[] = [];
   const logLines: string[] = [];
+  const outputs: string[] = [];
+  const outputsDir = process.env.MEDIAPIPE_OUTPUTS_DIR?.trim() || '';
+  let shotIndex = 0;
+  let activePage: Page | null = null;
+
+  const slugify = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'step';
+
+  const captureScreenshot = async (page: Page, label?: string) => {
+    if (!outputsDir || page.isClosed()) return;
+    try {
+      shotIndex += 1;
+      const fileName = label ? `${String(shotIndex).padStart(2, '0')}_${slugify(label)}.png` : 'screenshot.png';
+      const relPath = `cases/${tc.id}/${fileName}`;
+      const absPath = path.join(outputsDir, 'cases', tc.id, fileName);
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      await page.screenshot({ path: absPath, animations: 'disabled', timeout: 10000 });
+      outputs.push(relPath);
+    } catch {
+      // Never fail a validation case if a screenshot capture times out.
+    }
+  };
+
+  const saveWavOutput = (wavBase64: string, fileName = 'speech.wav') => {
+    if (!outputsDir || !wavBase64) return;
+    try {
+      const relPath = `cases/${tc.id}/${fileName}`;
+      const absPath = path.join(outputsDir, 'cases', tc.id, fileName);
+      fs.mkdirSync(path.dirname(absPath), { recursive: true });
+      fs.writeFileSync(absPath, Buffer.from(wavBase64, 'base64'));
+      outputs.push(relPath);
+    } catch {
+      // Never fail a validation case if saving an output artifact fails.
+    }
+  };
 
   // Multi-step video tasks (image_classifier, gesture_recognizer) need Chrome
   // relaunched with a different Y4M fake camera file per step image.
@@ -1134,6 +1196,7 @@ export async function runSpecCase(
       for (const step of tc.steps) {
         const y4m = await session.ensureY4m(path.join(assetsDir, step.image!));
         const page = await session.ensurePageForMedia({ video: y4m }, true);
+        activePage = page;
         const tracker = createPageTracker(session.appOrigin);
         await page.goto('about:blank');
         const detach = tracker.attach(page);
@@ -1150,6 +1213,7 @@ export async function runSpecCase(
             timeoutMs: infTimeoutMs,
             description: `a VIDEO ${tc.task} result for ${step.key}`,
           });
+          await captureScreenshot(page, step.key);
           await cleanupWebcamIfActive(page);
           runs.push({ key: step.key, data: mapVisionPayload(tc.task, hook.payload || {}) });
 
@@ -1181,6 +1245,7 @@ export async function runSpecCase(
       }
 
       const page = await session.ensurePageForMedia({ video: videoPath, audio: audioPath }, usesCapture);
+      activePage = page;
       const tracker = createPageTracker(session.appOrigin);
       await page.goto('about:blank');
       const detach = tracker.attach(page);
@@ -1217,6 +1282,7 @@ export async function runSpecCase(
                 description: `an IMAGE ${tc.task} result for ${step.image}`,
               });
               await ensureVisionReadyForImage(page, infTimeoutMs);
+              await captureScreenshot(page, tc.steps.length > 1 ? step.key : undefined);
               runs.push({ key: step.key, data: mapVisionPayload(tc.task, hook.payload || {}) });
             }
           }
@@ -1444,6 +1510,7 @@ export async function runSpecCase(
             }
 
             await ensureVisionReadyForImage(page, infTimeoutMs);
+            await captureScreenshot(page, tc.steps.length > 1 ? step.key : undefined);
             const p = hook.payload || {};
             const ms = p.maskStats || {};
             runs.push({
@@ -1488,6 +1555,7 @@ export async function runSpecCase(
               timeoutMs: infTimeoutMs,
               description: `image similarity for ${step.key}`,
             });
+            await captureScreenshot(page, step.key);
             runs.push({ key: step.key, data: { similarity: hook.payload?.similarity } });
           }
         } else if (tc.task === 'audio_classifier') {
@@ -1594,6 +1662,9 @@ export async function runSpecCase(
           combinedGpu = combineGpuStats(tracker.workerGpuStats, mainStats);
           ttsSnapshotTaken = true;
           ttsWavBase64 = await page.evaluate(() => (window as any).__mpGetLastTtsWav?.() ?? null);
+          if (ttsWavBase64) {
+            saveWavOutput(ttsWavBase64);
+          }
 
           let heard: string | null = null;
           let heardError: string | null = null;
@@ -1896,6 +1967,7 @@ export async function runSpecCase(
               async () => (await verdictSettled()) && (await presetBtn.evaluate((el) => el.classList.contains('active'))),
               { page, timeoutMs: infTimeoutMs, description: `${presetId} verdict settled` }
             );
+            await captureScreenshot(page, step.key);
             runs.push({
               key: step.key,
               data: {
@@ -1958,6 +2030,9 @@ export async function runSpecCase(
           const mainStats = await page.evaluate(() => (window as any).__mpGpuAudit || null).catch(() => null);
           combinedGpu = combineGpuStats(tracker.workerGpuStats, mainStats);
         }
+        if (!outputs.some((p) => p.endsWith('.png'))) {
+          await captureScreenshot(page);
+        }
         await cleanupWebcamIfActive(page);
 
         if (tracker.externalNetErrors.length > 0) {
@@ -1992,6 +2067,7 @@ export async function runSpecCase(
         runs,
         error,
         gpuEvidence,
+        outputs,
         durationSec: Number(((Date.now() - startMs) / 1000).toFixed(3)),
         log: logLines.join('\n'),
       },
@@ -1999,12 +2075,16 @@ export async function runSpecCase(
       fallbackDetails,
     };
   } catch (err: any) {
+    if (activePage && !outputs.some((p) => p.endsWith('.png'))) {
+      await captureScreenshot(activePage, 'error');
+    }
     return {
       observation: {
         id: tc.id,
         runs,
         error: err?.message || String(err),
         gpuEvidence: [],
+        outputs,
         durationSec: Number(((Date.now() - startMs) / 1000).toFixed(3)),
         log: logLines.join('\n'),
       },

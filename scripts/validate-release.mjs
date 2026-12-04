@@ -45,6 +45,7 @@ function parseArgs(argv) {
     tasks: '',
     delegates: 'CPU,GPU',
     gpu: 'hardware',
+    channel: process.env.PLAYWRIGHT_CHANNEL?.trim() || '',
     smallModelsOnly: false,
     skipBuild: false,
     allowUnconfirmedGpu: false,
@@ -52,7 +53,9 @@ function parseArgs(argv) {
     tarballsDir: '',
     reportDir: path.join(REPO_DIR, 'release-validation-report-web'),
     assetsDir: path.join(REPO_DIR, 'tests', 'assets'),
-    userDataDir: path.join(os.tmpdir(), 'mp-release-chrome-profile'),
+    userDataDir: path.resolve(
+      process.env.MEDIAPIPE_USER_DATA_DIR?.trim() || path.join(os.tmpdir(), 'mp-release-chrome-profile')
+    ),
     port: 4174,
     specDir: '',
     specRef: '',
@@ -70,6 +73,7 @@ function parseArgs(argv) {
     else if (a === '--tasks') opts.tasks = next();
     else if (a === '--delegates') opts.delegates = next();
     else if (a === '--gpu') opts.gpu = next();
+    else if (a === '--channel') opts.channel = next().trim();
     else if (a === '--small-models-only') opts.smallModelsOnly = true;
     else if (a === '--skip-build') opts.skipBuild = true;
     else if (a === '--allow-unconfirmed-gpu') opts.allowUnconfirmedGpu = true;
@@ -93,6 +97,7 @@ Options:
   --tasks <list>              Comma-separated domain, task, or domain/task filters (default: all)
   --delegates <list>          Comma-separated delegates: CPU,GPU (default: CPU,GPU)
   --gpu <hardware|software>   Chrome GPU mode (default: hardware)
+  --channel <name>            Playwright browser channel (e.g. chrome-for-testing, chromium; default: $PLAYWRIGHT_CHANNEL)
   --require-hardware-gpu      Fail if Chrome does not expose a hardware WebGL/WebGPU adapter
   --small-models-only         Skip large models (@large)
   --skip-build                Reuse existing dist/ instead of running build
@@ -100,7 +105,7 @@ Options:
   --tarballs-dir <dir>        Directory of RC @mediapipe/*.tgz tarballs to inject before build
   --report-dir <dir>          Output directory for verify_observations.py report
   --assets-dir <dir>          Directory for pinned spec input assets (default: tests/assets)
-  --user-data-dir <dir>       Persistent Chrome profile dir (caches downloaded models)
+  --user-data-dir <dir>       Persistent Chrome profile dir (default: $MEDIAPIPE_USER_DATA_DIR or tmpdir)
   --port <num>                Local preview server port (default: 4174)
   --spec-dir <dir>            Path to mediapipe-samples/.github/scripts/release_validate
   --spec-ref <ref>            Git branch/tag/SHA of google-ai-edge/mediapipe-samples to fetch
@@ -233,7 +238,10 @@ function main() {
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   const casesPath = path.join(CACHE_DIR, 'cases.json');
   const observationsPath = path.join(CACHE_DIR, 'observations.json');
+  const outputsDir = path.join(CACHE_DIR, 'outputs');
   fs.rmSync(observationsPath, { force: true });
+  fs.rmSync(outputsDir, { recursive: true, force: true });
+  fs.mkdirSync(outputsDir, { recursive: true });
 
   const exported = exportWebCases(specDir, {
     tasks: opts.tasks,
@@ -251,16 +259,21 @@ function main() {
     MEDIAPIPE_SPEC_DIR: specDir,
     MEDIAPIPE_SPEC_CASES: casesPath,
     MEDIAPIPE_OBSERVATIONS_OUT: observationsPath,
+    MEDIAPIPE_OUTPUTS_DIR: outputsDir,
     MEDIAPIPE_ASSETS_DIR: opts.assetsDir,
     MEDIAPIPE_USER_DATA_DIR: opts.userDataDir,
     MEDIAPIPE_ALLOW_UNCONFIRMED_GPU: opts.allowUnconfirmedGpu ? '1' : '0',
+    MEDIAPIPE_REQUIRE_HARDWARE_GPU: opts.requireHardwareGpu ? '1' : '0',
     RELEASE_VALIDATION_GPU: opts.gpu,
+    PLAYWRIGHT_CHANNEL: opts.channel,
     PLAYWRIGHT_USE_PREVIEW: '1',
     PLAYWRIGHT_PREVIEW_PORT: String(opts.port),
     PLAYWRIGHT_BASE_URL: baseUrl,
   };
 
-  console.log(`Running ${exported.cases.length} spec cases via Playwright (gpu=${opts.gpu})...`);
+  console.log(
+    `Running ${exported.cases.length} spec cases via Playwright (gpu=${opts.gpu}${opts.channel ? `, channel=${opts.channel}` : ''})...`
+  );
   const pwBin = path.join(REPO_DIR, 'node_modules', '.bin', process.platform === 'win32' ? 'playwright.cmd' : 'playwright');
   const pwExit = run(pwBin, ['test', 'tests/spec-validation.spec.ts', '--project=spec-validation'], {
     env,
@@ -272,15 +285,19 @@ function main() {
     process.exit(pwExit || 1);
   }
 
+  let hardwareGpuError = '';
   if (opts.requireHardwareGpu) {
     const obsDoc = JSON.parse(fs.readFileSync(observationsPath, 'utf8'));
-    const webgl = obsDoc.environment?.webglRenderer || '';
-    const webgpu = obsDoc.environment?.webgpuAdapter || '';
-    if (/swiftshader|llvmpipe|software|unavailable/i.test(webgl) || /\(software\)|unavailable|error:/i.test(webgpu)) {
-      console.error(
-        `ERROR: --require-hardware-gpu failed: webglRenderer="${webgl}", webgpuAdapter="${webgpu}"`
-      );
-      process.exit(1);
+    const webgl = (obsDoc.environment?.webglRenderer || '').trim();
+    const webgpu = (obsDoc.environment?.webgpuAdapter || '').trim();
+    if (
+      !webgl ||
+      /swiftshader|llvmpipe|software|unavailable/i.test(webgl) ||
+      !webgpu ||
+      /\(software\)|unavailable|error:/i.test(webgpu)
+    ) {
+      hardwareGpuError = `ERROR: --require-hardware-gpu failed: webglRenderer="${webgl}", webgpuAdapter="${webgpu}"`;
+      console.error(hardwareGpuError);
     }
   }
 
@@ -301,6 +318,16 @@ function main() {
   console.log('Judging observations with verify_observations.py...');
   const verifyExit = run('python3', verifyArgs, { env, allowFail: true });
 
+  fs.mkdirSync(opts.reportDir, { recursive: true });
+  const stagedCasesDir = path.join(outputsDir, 'cases');
+  if (fs.existsSync(stagedCasesDir)) {
+    fs.cpSync(stagedCasesDir, path.join(opts.reportDir, 'cases'), { recursive: true });
+  }
+  fs.copyFileSync(observationsPath, path.join(opts.reportDir, 'observations.json'));
+
+  if (hardwareGpuError) {
+    process.exit(1);
+  }
   if (verifyExit !== 0) {
     process.exit(verifyExit);
   }

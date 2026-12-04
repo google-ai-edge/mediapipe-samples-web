@@ -8,6 +8,7 @@ const __dirname = path.dirname(__filename);
 const usePreview = process.env.PLAYWRIGHT_USE_PREVIEW === '1';
 const port = Number(process.env.PLAYWRIGHT_PREVIEW_PORT || (usePreview ? 4174 : 5174));
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://127.0.0.1:${port}/mediapipe-samples-web/`;
+const explicitChannel = process.env.PLAYWRIGHT_CHANNEL?.trim() || undefined;
 
 export default defineConfig({
   testDir: './tests',
@@ -30,6 +31,7 @@ export default defineConfig({
       testIgnore: /spec-validation\.spec\.ts/,
       use: {
         ...devices['Desktop Chrome'],
+        ...(explicitChannel ? { channel: explicitChannel } : {}),
         headless: true,
         launchOptions: {
           args: [
