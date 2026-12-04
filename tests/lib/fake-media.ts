@@ -118,6 +118,22 @@ export async function writeFakeCameraVideo(
   return { width: frame.width, height: frame.height };
 }
 
+async function launchConverterBrowser() {
+  const explicitChannel = process.env.PLAYWRIGHT_CHANNEL?.trim();
+  if (explicitChannel) {
+    return chromium.launch({ headless: true, channel: explicitChannel });
+  }
+  try {
+    return await chromium.launch({ headless: true, channel: 'chrome' });
+  } catch (err: any) {
+    const msg = String(err?.message || err);
+    if (!/Executable doesn't exist|Failed to launch|Chromium distribution 'chrome' is not found/i.test(msg)) {
+      throw err;
+    }
+    return chromium.launch({ headless: true });
+  }
+}
+
 /** Converts `imagePath` to a cached one-frame Y4M file in `cacheDir` if not already present. */
 export async function ensureFakeCameraVideo(
   imagePath: string,
@@ -135,7 +151,7 @@ export async function ensureFakeCameraVideo(
     await writeFakeCameraVideo(converterPage, bytes, ext, outPath);
     return outPath;
   }
-  const browser = await chromium.launch({ headless: true });
+  const browser = await launchConverterBrowser();
   try {
     const page = await browser.newPage();
     await writeFakeCameraVideo(page, bytes, ext, outPath);

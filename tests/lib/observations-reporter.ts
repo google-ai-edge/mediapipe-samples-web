@@ -28,6 +28,7 @@ export interface SpecObservationEntry {
   runs: SpecObservationRun[];
   error: string | null;
   gpuEvidence: string[];
+  outputs?: string[];
   durationSec: number;
   log?: string;
 }
@@ -70,11 +71,13 @@ export default class ObservationsReporter implements Reporter {
   private startedAt = '';
   private environment: Record<string, string> = {};
   private resultsById = new Map<string, SpecObservationEntry>();
+  private beforeAllError: string | null = null;
 
   onBegin(_config: FullConfig, _suite: Suite) {
     this.startedAt = new Date().toISOString();
     this.environment = {};
     this.resultsById.clear();
+    this.beforeAllError = null;
   }
 
   onTestEnd(test: TestCase, result: TestResult) {
@@ -89,18 +92,26 @@ export default class ObservationsReporter implements Reporter {
       return;
     }
 
-    // If a spec test timed out or crashed before attaching its observation,
-    // still record its error under its spec case ID so verify_observations.py
-    // reports the real failure reason rather than "no result".
+    // If a spec test timed out or crashed (including in beforeAll) before
+    // attaching its observation, still record its error under its spec case ID
+    // so verify_observations.py reports the real failure reason rather than "no result".
     const caseIdAnnotation = test.annotations.find((a) => a.type === SPEC_CASE_ANNOTATION_TYPE);
     const caseId = caseIdAnnotation?.description;
     if (caseId) {
-      const errorMsg = stripAnsi(result.error?.message || result.errors?.[0]?.message || `Test ${result.status}`);
+      const rawError = result.error?.message || result.errors?.[0]?.message || '';
+      const cleanedError = rawError ? stripAnsi(rawError) : '';
+      if (cleanedError && result.status !== 'skipped' && !this.beforeAllError) {
+        this.beforeAllError = cleanedError;
+      }
+      const errorMsg =
+        cleanedError ||
+        (result.status === 'skipped' && this.beforeAllError ? this.beforeAllError : `Test ${result.status}`);
       this.resultsById.set(caseId, {
         id: caseId,
         runs: [],
         error: errorMsg,
         gpuEvidence: [],
+        outputs: [],
         durationSec: Number((result.duration / 1000).toFixed(3)),
       });
     }

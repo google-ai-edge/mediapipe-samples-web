@@ -22,11 +22,17 @@ import {
 } from './lib/observations-reporter';
 import { DEFAULT_ASSETS_DIR, loadOrExportWebCases } from './lib/spec-source';
 import { SpecVerifierClient } from './lib/spec-verifier';
-import { buildEnvironmentInfo, runSpecCase, SpecBrowserSession } from './lib/task-drivers';
+import {
+  buildEnvironmentInfo,
+  describeMissingHardwareGpu,
+  runSpecCase,
+  SpecBrowserSession,
+} from './lib/task-drivers';
 
 const exportedSpec = loadOrExportWebCases();
 const assetsDir = process.env.MEDIAPIPE_ASSETS_DIR || DEFAULT_ASSETS_DIR;
 const allowUnconfirmedGpu = process.env.MEDIAPIPE_ALLOW_UNCONFIRMED_GPU === '1';
+const requireHardwareGpu = process.env.MEDIAPIPE_REQUIRE_HARDWARE_GPU === '1';
 
 test.describe('MediaPipe Shared Spec Validation', () => {
   let session: SpecBrowserSession | null = null;
@@ -43,6 +49,18 @@ test.describe('MediaPipe Shared Spec Validation', () => {
     verifier = new SpecVerifierClient();
     const caps = await session.initCapabilities();
     envInfo = buildEnvironmentInfo(caps);
+    await testInfo.attach(ENVIRONMENT_ATTACHMENT_NAME, {
+      contentType: 'application/json',
+      body: Buffer.from(JSON.stringify(envInfo), 'utf8'),
+    });
+    envAttached = true;
+
+    if (requireHardwareGpu) {
+      const missing = describeMissingHardwareGpu(caps.webglRenderer, caps.webgpuAdapter);
+      if (missing) {
+        throw new Error(`--require-hardware-gpu failed: Chrome did not expose hardware WebGL/WebGPU (${missing})`);
+      }
+    }
   });
 
   test.afterAll(async () => {
@@ -62,33 +80,36 @@ test.describe('MediaPipe Shared Spec Validation', () => {
     ];
     const title = `${tc.domain}/${tc.task} ${tc.modelId} ${tc.mode} ${tc.delegate} ${tags.join(' ')}`;
 
-    test(title, async ({}, testInfo) => {
-      testInfo.annotations.push({ type: SPEC_CASE_ANNOTATION_TYPE, description: tc.id });
-      const baseMs = tc.largeModel ? 900_000 : 180_000;
-      const scale = session ? session.timeoutScaleFor(tc.domain) : 1;
-      test.setTimeout(baseMs * Math.max(1, scale));
+    test(
+      title,
+      { annotation: { type: SPEC_CASE_ANNOTATION_TYPE, description: tc.id } },
+      async ({}, testInfo) => {
+        const baseMs = tc.largeModel ? 900_000 : 180_000;
+        const scale = session ? session.timeoutScaleFor(tc.domain) : 1;
+        test.setTimeout(baseMs * Math.max(1, scale));
 
-      if (!envAttached) {
-        envAttached = true;
-        await testInfo.attach(ENVIRONMENT_ATTACHMENT_NAME, {
+        if (!envAttached) {
+          envAttached = true;
+          await testInfo.attach(ENVIRONMENT_ATTACHMENT_NAME, {
+            contentType: 'application/json',
+            body: Buffer.from(JSON.stringify(envInfo), 'utf8'),
+          });
+        }
+
+        const { observation } = await runSpecCase(session!, tc, assetsDir);
+
+        await testInfo.attach(OBSERVATION_ATTACHMENT_NAME, {
           contentType: 'application/json',
-          body: Buffer.from(JSON.stringify(envInfo), 'utf8'),
+          body: Buffer.from(JSON.stringify(observation), 'utf8'),
         });
+
+        const judgment = await verifier!.judge(tc.id, observation);
+        const accepted = allowUnconfirmedGpu ? ['PASS', 'UNSUPPORTED', 'GPU_UNCONFIRMED'] : ['PASS', 'UNSUPPORTED'];
+        expect(
+          accepted,
+          `[${tc.id}] ${judgment.status} (${judgment.summary}): ${judgment.details}${observation.log ? `\n${observation.log}` : ''}`
+        ).toContain(judgment.status);
       }
-
-      const { observation } = await runSpecCase(session!, tc, assetsDir);
-
-      await testInfo.attach(OBSERVATION_ATTACHMENT_NAME, {
-        contentType: 'application/json',
-        body: Buffer.from(JSON.stringify(observation), 'utf8'),
-      });
-
-      const judgment = await verifier!.judge(tc.id, observation);
-      const accepted = allowUnconfirmedGpu ? ['PASS', 'UNSUPPORTED', 'GPU_UNCONFIRMED'] : ['PASS', 'UNSUPPORTED'];
-      expect(
-        accepted,
-        `[${tc.id}] ${judgment.status} (${judgment.summary}): ${judgment.details}${observation.log ? `\n${observation.log}` : ''}`
-      ).toContain(judgment.status);
-    });
+    );
   }
 });
