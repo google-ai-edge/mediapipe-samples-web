@@ -25,7 +25,7 @@ test.describe('Per-model auto-download', () => {
   test('small models load on selection, large ones wait for Initialize Task', async ({ page }) => {
     let largeModelFetches = 0;
     await page.route('**/universal_sentence_encoder.tflite', (route) =>
-      route.fulfill({ path: path.join(__dirname, 'assets', 'universal_sentence_encoder.tflite') })
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'universal_sentence_encoder.tflite') })
     );
     // Embedding Gemma (~184 MB) must not download until the user asks for it.
     await page.route('**/embedding_gemma.task', (route) => {
@@ -34,6 +34,11 @@ test.describe('Per-model auto-download', () => {
     });
 
     await page.goto('#/text/text_embedder');
+    // Text Embedder is CPU-only on web.
+    const delegateSelect = page.locator('#delegate-select');
+    await expect(delegateSelect).toBeDisabled();
+    await expect(delegateSelect).toHaveValue('CPU');
+    await expect(delegateSelect.locator('option')).toHaveCount(1);
     const select = page.locator('#model-selector-container-standard-select');
     const loadBtn = page.locator('#model-selector-container-standard-load-btn');
     const status = page.locator('#model-selector-container-standard-status');
@@ -66,7 +71,7 @@ test.describe('Per-model auto-download', () => {
 
   test('shows the download, then the initialization, of a large model', async ({ page }) => {
     await page.route('**/universal_sentence_encoder.tflite', (route) =>
-      route.fulfill({ path: path.join(__dirname, 'assets', 'universal_sentence_encoder.tflite') })
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'universal_sentence_encoder.tflite') })
     );
     // Hold the large download open so the "downloading" state can be checked.
     let releaseDownload: () => void = () => {};

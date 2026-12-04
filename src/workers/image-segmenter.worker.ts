@@ -61,11 +61,14 @@ function summarizeSegmentation(result: ImageSegmenterResult, confidenceIndex: nu
 
   const confidenceMask = confidenceIndex >= 0 ? result.confidenceMasks?.[confidenceIndex] : undefined;
   if (confidenceMask) {
+    const { width, height } = confidenceMask;
     const values = confidenceMask.getAsFloat32Array();
     let min = Infinity;
     let max = -Infinity;
     let sum = 0;
     let aboveHalf = 0;
+    let sumX = 0;
+    let sumY = 0;
     let nonFinite = 0;
     for (let i = 0; i < values.length; i++) {
       const v = values[i];
@@ -75,18 +78,26 @@ function summarizeSegmentation(result: ImageSegmenterResult, confidenceIndex: nu
       }
       if (v < min) min = v;
       if (v > max) max = v;
-      if (v > 0.5) aboveHalf++;
+      if (v > 0.5) {
+        const x = i % width;
+        aboveHalf++;
+        sumX += x;
+        sumY += (i - x) / width;
+      }
       sum += v;
     }
     const finite = values.length - nonFinite;
     stats.confidence = {
       index: confidenceIndex,
-      width: confidenceMask.width,
-      height: confidenceMask.height,
+      width,
+      height,
+      channels: 1,
       min: finite > 0 ? min : null,
       max: finite > 0 ? max : null,
       mean: finite > 0 ? sum / finite : null,
       aboveHalfFraction: values.length > 0 ? aboveHalf / values.length : 0,
+      centroid:
+        aboveHalf > 0 && width > 0 && height > 0 ? { x: sumX / aboveHalf / width, y: sumY / aboveHalf / height } : null,
       nonFiniteCount: nonFinite,
     };
   }

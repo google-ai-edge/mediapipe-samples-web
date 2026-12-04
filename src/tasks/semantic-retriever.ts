@@ -22,7 +22,7 @@ import {
   type SampleImageItem,
 } from '../components/retrieval-runtime';
 import { InferenceTimer } from '../components/inference-timer';
-import { publishTestResult } from '../components/test-hooks';
+import { isTestHookEnabled, publishTestResult } from '../components/test-hooks';
 import template from '../templates/semantic-retriever.html?raw';
 
 function capitalizeFirst(str: string): string {
@@ -35,6 +35,7 @@ interface CorpusItem extends SampleImageItem {
   indexed: boolean;
   bytes?: Uint8Array;
   objectUrl?: string;
+  text?: string;
 }
 
 class SemanticRetrieverTask {
@@ -43,6 +44,8 @@ class SemanticRetrieverTask {
   private isIndexing = false;
   private isSearching = false;
   private isIndexed = false;
+  private searchLimit = 5;
+  private minSimilarity: number | undefined = undefined;
   private corpusItems: CorpusItem[] = SAMPLE_IMAGES.map((item) => ({
     ...item,
     isCustom: false,
@@ -78,6 +81,48 @@ class SemanticRetrieverTask {
     this.timer.mount();
     this.renderGalleryStrip();
     this.bindEvents();
+    if (isTestHookEnabled()) {
+      (window as any).__mpSemanticRetrieverTestApi = {
+        setSpecCorpus: (
+          images: Array<{ id: string; base64: string; mimeType?: string }>,
+          documents: Array<{ id: string; text: string }>,
+          options?: { limit?: number; minSimilarity?: number }
+        ) => {
+          const items: CorpusItem[] = [];
+          for (const img of images) {
+            const binary = atob(img.base64);
+            const bytes = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const blob = new Blob([bytes], { type: img.mimeType || 'image/jpeg' });
+            items.push({
+              id: img.id,
+              label: img.id,
+              fileName: img.id,
+              isCustom: true,
+              indexed: false,
+              bytes,
+              objectUrl: URL.createObjectURL(blob),
+            });
+          }
+          for (const doc of documents) {
+            items.push({
+              id: doc.id,
+              label: doc.id,
+              fileName: '',
+              isCustom: true,
+              indexed: false,
+              text: doc.text,
+            });
+          }
+          this.corpusItems = items;
+          this.isIndexed = false;
+          if (typeof options?.limit === 'number') this.searchLimit = options.limit;
+          if (typeof options?.minSimilarity === 'number') this.minSimilarity = options.minSimilarity;
+          this.renderGalleryStrip();
+          this.updateControlsState();
+        },
+      };
+    }
 
     mountModelSelector('model-selector-container', {
       getL2Normalize: () => true,
@@ -153,13 +198,22 @@ class SemanticRetrieverTask {
       if (idx === activeIndex) cls += ' embedding-active';
       else if (item.indexed) cls += ' indexed';
       card.className = cls;
-      const imgUrl = item.isCustom ? item.objectUrl! : retrievalRuntime.getImageUrl(item.fileName);
-      card.innerHTML = `
-        <img src="${imgUrl}" alt="${item.label}" loading="lazy" />
-        <div class="index-badge" title="Indexed in VectorStore">
-          <span class="material-icons">check</span>
-        </div>
-      `;
+      if (item.text !== undefined) {
+        card.innerHTML = `
+          <div class="doc-thumb" title="${item.label}">${item.label}</div>
+          <div class="index-badge" title="Indexed in VectorStore">
+            <span class="material-icons">check</span>
+          </div>
+        `;
+      } else {
+        const imgUrl = item.isCustom ? item.objectUrl! : retrievalRuntime.getImageUrl(item.fileName);
+        card.innerHTML = `
+          <img src="${imgUrl}" alt="${item.label}" loading="lazy" />
+          <div class="index-badge" title="Indexed in VectorStore">
+            <span class="material-icons">check</span>
+          </div>
+        `;
+      }
       this.galleryGrid.appendChild(card);
     });
   }
@@ -277,9 +331,12 @@ class SemanticRetrieverTask {
         const stepMsg = `Embedding ${i + 1}/${total}: ${item.label}`;
         this.setStatus('busy', stepMsg);
 
-        const bytes = item.isCustom ? item.bytes! : await retrievalRuntime.fetchSampleImageBytes(item);
-
-        await this.retriever.insertImage(item.id, bytes);
+        if (item.text !== undefined) {
+          await this.retriever.insertDocument(item.id, item.text);
+        } else {
+          const bytes = item.isCustom ? item.bytes! : await retrievalRuntime.fetchSampleImageBytes(item);
+          await this.retriever.insertImage(item.id, bytes);
+        }
 
         item.indexed = true;
         const pct = Math.round(((i + 1) / total) * 100);
@@ -314,14 +371,16 @@ class SemanticRetrieverTask {
     const query = this.queryInput.value.trim();
     if (!query) return;
 
-    const limit = 5;
+    const limit = this.searchLimit;
     this.isSearching = true;
     this.updateControlsState();
     this.setStatus('busy', `Retrieving top ${limit} matches for "${query}"…`);
 
     try {
       const t0 = performance.now();
-      const results = await this.retriever.retrieve(query, { limit });
+      const retrieveOpts: Record<string, unknown> = { limit };
+      if (this.minSimilarity !== undefined) retrieveOpts.minSimilarity = this.minSimilarity;
+      const results = await this.retriever.retrieve(query, retrieveOpts);
       const elapsedMs = Math.round(performance.now() - t0);
 
       this.renderSearchResults(query, results);
@@ -353,11 +412,16 @@ class SemanticRetrieverTask {
     results.forEach((result, index) => {
       const itemMeta = this.corpusItems.find((c) => c.id === result.id);
       const displayTitle = itemMeta ? capitalizeFirst(itemMeta.label) : capitalizeFirst(result.id.replace(/_/g, ' '));
-      const imgUrl = itemMeta
-        ? itemMeta.isCustom
-          ? itemMeta.objectUrl!
-          : retrievalRuntime.getImageUrl(itemMeta.fileName)
-        : retrievalRuntime.getImageUrl(`${result.id}.jpg`);
+      const thumbHtml =
+        itemMeta?.text !== undefined
+          ? `<div class="result-thumb result-thumb-doc">${displayTitle}</div>`
+          : `<img class="result-thumb" src="${
+              itemMeta
+                ? itemMeta.isCustom
+                  ? itemMeta.objectUrl!
+                  : retrievalRuntime.getImageUrl(itemMeta.fileName)
+                : retrievalRuntime.getImageUrl(`${result.id}.jpg`)
+            }" alt="${displayTitle}" />`;
 
       const pct = Math.max(0, Math.min(100, Math.round(((result.score + 1) / 2) * 100)));
 
@@ -365,7 +429,7 @@ class SemanticRetrieverTask {
       card.className = 'search-result-card';
       card.innerHTML = `
         <div class="result-rank-badge">${index + 1}</div>
-        <img class="result-thumb" src="${imgUrl}" alt="${displayTitle}" />
+        ${thumbHtml}
         <div class="result-body">
           <div class="result-title-row">
             <span class="result-title">${displayTitle}</span>
@@ -381,6 +445,7 @@ class SemanticRetrieverTask {
   }
 
   cleanup() {
+    if (isTestHookEnabled()) delete (window as any).__mpSemanticRetrieverTestApi;
     this.timer.cleanup();
     if (this.retriever) {
       try {

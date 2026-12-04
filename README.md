@@ -56,10 +56,11 @@ pnpm test
 
 ### Release validation
 
-The release validation drives every task through the UI in Chrome and checks its
-output against known answers (a dog is found in the dog photo, the French
-sentence is detected as French, and so on). It needs Google Chrome installed and
-downloads about 3 GB of models on the first run.
+The release validation drives every task through the UI in Chrome and verifies
+its output against the shared JSON validation spec in
+[`google-ai-edge/mediapipe-samples`](https://github.com/google-ai-edge/mediapipe-samples/tree/main/.github/scripts/release_validate).
+It needs Python 3 and Google Chrome installed and downloads about 3 GB of models
+on the first run.
 
 ```bash
 pnpm run validate:release                                # all tasks, this machine's GPU
@@ -68,6 +69,6 @@ pnpm run validate:release --tasks language_detector      # one task
 pnpm run validate:release --help                         # all options
 ```
 
-The report is written to `release-validation-report/index.html`. The retrieval
+The report is written to `release-validation-report-web/index.html`. The retrieval
 and decision tasks run embedding models on WebGPU and need a real GPU to finish
 in reasonable time.

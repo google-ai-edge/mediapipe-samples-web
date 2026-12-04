@@ -31,6 +31,7 @@ export abstract class BaseVisionTask extends BaseTask {
   protected lastVideoTimeSeconds = -1;
   protected lastTimestampMs = -1;
   protected animationFrameId: number | undefined;
+  private pendingImageMetas: Array<{ image: string | null; imageWidth: number; imageHeight: number }> = [];
 
   public override async initialize() {
     this.container.innerHTML = this.options.template;
@@ -61,8 +62,9 @@ export abstract class BaseVisionTask extends BaseTask {
     const { type } = event.data;
 
     switch (type) {
-      case 'DETECT_RESULT':
+      case 'DETECT_RESULT': {
         const { mode, result, inferenceTime } = event.data;
+        const imageMeta = mode === 'IMAGE' ? this.pendingImageMetas.shift() : undefined;
         const avgTime = this.updateInferenceTime(inferenceTime);
         this.updateStatus(`Done in ${Math.round(avgTime)}ms`);
 
@@ -74,7 +76,13 @@ export abstract class BaseVisionTask extends BaseTask {
             this.animationFrameId = window.requestAnimationFrame(this.predictWebcam.bind(this));
           }
         }
-        this.publishVisionTestResult(mode, result);
+        this.publishVisionTestResult(mode, result, imageMeta);
+        break;
+      }
+      case 'DETECT_ERROR':
+      case 'ERROR':
+        if (this.pendingImageMetas.length > 0) this.pendingImageMetas.shift();
+        super.handleWorkerMessage(event);
         break;
       default:
         super.handleWorkerMessage(event);
@@ -90,14 +98,21 @@ export abstract class BaseVisionTask extends BaseTask {
     return {};
   }
 
-  private publishVisionTestResult(mode: 'IMAGE' | 'VIDEO', result: any) {
+  private publishVisionTestResult(
+    mode: 'IMAGE' | 'VIDEO',
+    result: any,
+    imageMeta?: { image: string | null; imageWidth: number; imageHeight: number }
+  ) {
     if (!this.testTaskName) return;
     this.publishTestResult(this.testTaskName, () => {
       const image = document.getElementById('test-image') as HTMLImageElement | null;
       return {
         mode,
-        imageWidth: mode === 'VIDEO' ? (this.video?.videoWidth ?? 0) : (image?.naturalWidth ?? 0),
-        imageHeight: mode === 'VIDEO' ? (this.video?.videoHeight ?? 0) : (image?.naturalHeight ?? 0),
+        image: mode === 'VIDEO' ? null : (imageMeta?.image ?? image?.dataset.uploadedName ?? image?.src ?? null),
+        imageWidth:
+          mode === 'VIDEO' ? (this.video?.videoWidth ?? 0) : (imageMeta?.imageWidth ?? image?.naturalWidth ?? 0),
+        imageHeight:
+          mode === 'VIDEO' ? (this.video?.videoHeight ?? 0) : (imageMeta?.imageHeight ?? image?.naturalHeight ?? 0),
         ...this.summarizeTestResult(result),
       };
     });
@@ -217,12 +232,23 @@ export abstract class BaseVisionTask extends BaseTask {
       if (file) {
         const reader = new FileReader();
         reader.onload = (e) => {
-          if (testImage) testImage.src = e.target?.result as string;
+          const dataUrl = e.target?.result as string;
           if (imagePreviewContainer) imagePreviewContainer.style.display = '';
           const dc = document.querySelector('.dropzone-content') as HTMLElement;
           if (dc) dc.style.display = 'none';
 
-          if (testImage) this.triggerImageDetection(testImage);
+          if (testImage) {
+            // Wait for the newly assigned data URL to finish decoding before
+            // calling detectImage(); checking `complete` synchronously right
+            // after reassigning `src` can still reflect the previous image.
+            testImage.onload = () => {
+              testImage.dataset.uploadedName = file.name;
+              if (testImage.naturalWidth > 0) {
+                this.detectImage(testImage);
+              }
+            };
+            testImage.src = dataUrl;
+          }
         };
         reader.readAsDataURL(file);
       }
@@ -230,6 +256,7 @@ export abstract class BaseVisionTask extends BaseTask {
   }
 
   protected override async initializeTask() {
+    this.pendingImageMetas = [];
     if (this.enableWebcamButton) {
       this.enableWebcamButton.disabled = true;
       if (!this.video || !this.video.srcObject) {
@@ -262,7 +289,17 @@ export abstract class BaseVisionTask extends BaseTask {
     if (!this.worker || !this.isWorkerReady) return;
     if (this.runningMode !== 'IMAGE') this.runningMode = 'IMAGE';
 
+    const imageMeta = {
+      image: image.dataset.uploadedName || image.src || null,
+      imageWidth: image.naturalWidth ?? 0,
+      imageHeight: image.naturalHeight ?? 0,
+    };
     const bitmap = await createImageBitmap(image);
+    if (!this.worker || !this.isWorkerReady) {
+      bitmap.close();
+      return;
+    }
+    this.pendingImageMetas.push(imageMeta);
     this.updateStatus(`Processing image...`);
     this.worker.postMessage(
       {
@@ -405,6 +442,7 @@ export abstract class BaseVisionTask extends BaseTask {
   }
 
   public override cleanup() {
+    this.pendingImageMetas = [];
     if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
     this.stopCam(false);
 

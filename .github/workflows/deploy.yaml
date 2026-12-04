@@ -24,36 +24,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Checkout shared validation spec
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: google-ai-edge/mediapipe-samples
+          path: .cache/mediapipe-samples
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/release_validate
+
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-      
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: 'pnpm'
-          
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        
+
       - name: Install Playwright Browsers
         run: pnpm exec playwright install chromium --with-deps
 
       - name: Run Tests
-        timeout-minutes: 20
+        timeout-minutes: 35
+        env:
+          MEDIAPIPE_SPEC_DIR: ${{ github.workspace }}/.cache/mediapipe-samples/.github/scripts/release_validate
+          RELEASE_VALIDATION_GPU: software
         run: pnpm run test
 
       - name: Build
         run: pnpm run build
-        
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
-        
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: './dist'
-          
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

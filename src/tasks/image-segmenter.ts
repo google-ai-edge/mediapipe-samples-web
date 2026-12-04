@@ -178,16 +178,21 @@ class ImageSegmenterTask extends BaseVisionTask {
       this.updateStatus(`Done in ${Math.round(avgTime)}ms`);
       const request = this.pendingRequests.shift();
       this.lastMaskStats = event.data.maskStats ?? null;
-      this.publishTestResult('image_segmenter', () => ({
-        mode,
-        hasMask: Boolean(maskBitmap),
-        // The settings the request was made with, not the ones selected now.
-        outputType: request?.outputType ?? null,
-        confidenceClass: request?.confidenceIndex ?? -1,
-        image: request?.image ?? null,
-        labels: this.modelLabels,
-        maskStats: this.lastMaskStats,
-      }));
+      this.publishTestResult('image_segmenter', () => {
+        const testImage = document.getElementById('test-image') as HTMLImageElement | null;
+        return {
+          mode,
+          hasMask: Boolean(maskBitmap),
+          imageWidth: mode === 'VIDEO' ? (this.video?.videoWidth ?? 0) : (testImage?.naturalWidth ?? 0),
+          imageHeight: mode === 'VIDEO' ? (this.video?.videoHeight ?? 0) : (testImage?.naturalHeight ?? 0),
+          // The settings the request was made with, not the ones selected now.
+          outputType: request?.outputType ?? null,
+          confidenceClass: request?.confidenceIndex ?? -1,
+          image: request?.image ?? null,
+          labels: this.modelLabels,
+          maskStats: this.lastMaskStats,
+        };
+      });
 
       if (maskBitmap) {
         if (mode === 'IMAGE') {
@@ -231,8 +236,10 @@ class ImageSegmenterTask extends BaseVisionTask {
         bitmap: bitmap,
         timestampMs: performance.now(),
         colors: this.getCurrentColors(),
-        // Inline and uploaded images are data URLs; their length tells them apart.
-        ...this.trackRequest(image.src.startsWith('data:') ? `embedded:${image.src.length}` : image.src),
+        // Prefer uploaded filename when available so test runners match the exact step input.
+        ...this.trackRequest(
+          image.dataset.uploadedName || (image.src.startsWith('data:') ? `embedded:${image.src.length}` : image.src)
+        ),
       },
       [bitmap]
     );

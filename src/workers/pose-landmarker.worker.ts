@@ -16,6 +16,7 @@
 
 import { PoseLandmarker, PoseLandmarkerResult } from '@mediapipe/tasks-vision';
 import { BaseWorker } from './base-worker';
+import { summarizeFloatMask } from './mask-stats';
 
 class PoseLandmarkerWorker extends BaseWorker<PoseLandmarker> {
   protected async initializeTask(): Promise<void> {
@@ -85,10 +86,27 @@ class PoseLandmarkerWorker extends BaseWorker<PoseLandmarker> {
       const inferenceTime = performance.now() - startTimeMs;
       bitmap.close();
 
+      let maskStats = null;
+      if (result.segmentationMasks && result.segmentationMasks.length > 0) {
+        const firstMask = result.segmentationMasks[0];
+        if (firstMask) {
+          maskStats = summarizeFloatMask(firstMask.getAsFloat32Array(), firstMask.width, firstMask.height);
+        }
+        for (const m of result.segmentationMasks) {
+          try {
+            m.close();
+          } catch (_) {}
+        }
+      }
+
       self.postMessage({
         type: 'DETECT_RESULT',
         mode: requiredMode,
-        result: result,
+        result: {
+          landmarks: result.landmarks,
+          worldLandmarks: result.worldLandmarks,
+          maskStats,
+        },
         inferenceTime: inferenceTime,
       });
     }

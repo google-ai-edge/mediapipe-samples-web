@@ -26,13 +26,18 @@ const FOREGROUND_THRESHOLD = 0.5;
  * is foreground, where the foreground lies (normalized bounding box and
  * centroid), and how much of each stroke lies on the foreground.
  */
-function summarizeMask(mask: MPMask, strokes: readonly Stroke[]): Record<string, unknown> {
+function summarizeMask(
+  mask: MPMask,
+  strokes: readonly Stroke[],
+  probes?: Record<string, [number, number]>
+): Record<string, unknown> {
   const values = mask.getAsFloat32Array();
   const { width, height } = mask;
   let foreground = 0;
   let nonFinite = 0;
   let sum = 0;
-  let max = 0;
+  let min = Infinity;
+  let max = -Infinity;
   let minX = width;
   let minY = height;
   let maxX = -1;
@@ -45,6 +50,8 @@ function summarizeMask(mask: MPMask, strokes: readonly Stroke[]): Record<string,
       nonFinite++;
       continue;
     }
+    if (v < min) min = v;
+    if (v > max) max = v;
     if (v > FOREGROUND_THRESHOLD) {
       const x = i % width;
       const y = (i - x) / width;
@@ -56,7 +63,6 @@ function summarizeMask(mask: MPMask, strokes: readonly Stroke[]): Record<string,
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
     }
-    if (v > max) max = v;
     sum += v;
   }
 
@@ -74,9 +80,22 @@ function summarizeMask(mask: MPMask, strokes: readonly Stroke[]): Record<string,
     };
   });
 
+  const probeResults: Record<string, boolean> | undefined =
+    probes && width > 0 && height > 0
+      ? Object.fromEntries(
+          Object.entries(probes).map(([name, coords]) => {
+            const px = Math.min(width - 1, Math.max(0, Math.round(coords[0] * (width - 1))));
+            const py = Math.min(height - 1, Math.max(0, Math.round(coords[1] * (height - 1))));
+            return [name, values[py * width + px] > FOREGROUND_THRESHOLD];
+          })
+        )
+      : undefined;
+
+  const finite = values.length - nonFinite;
   return {
     width,
     height,
+    channels: 1,
     foregroundFraction: values.length > 0 ? foreground / values.length : 0,
     // Normalized to [0, 1]; null when the mask has no foreground.
     foregroundBox:
@@ -84,10 +103,12 @@ function summarizeMask(mask: MPMask, strokes: readonly Stroke[]): Record<string,
         ? { minX: minX / width, minY: minY / height, maxX: (maxX + 1) / width, maxY: (maxY + 1) / height }
         : null,
     foregroundCentroid: foreground > 0 ? { x: sumX / foreground / width, y: sumY / foreground / height } : null,
-    mean: values.length > 0 ? sum / values.length : 0,
-    max,
+    mean: finite > 0 ? sum / finite : 0,
+    min: finite > 0 ? min : null,
+    max: finite > 0 ? max : null,
     nonFiniteCount: nonFinite,
     strokes: strokeStats,
+    ...(probeResults ? { probes: probeResults } : {}),
   };
 }
 
@@ -235,7 +256,7 @@ class InteractiveSegmenterWorker extends BaseWorker<InteractiveSegmenter> {
           if (rest.collectMaskStats) {
             // Summarize the raw mask for automated validation (see test-hooks.ts).
             try {
-              maskStats = summarizeMask(mask, strokeList);
+              maskStats = summarizeMask(mask, strokeList, rest.probes);
             } catch (e: any) {
               maskStats = { error: e?.message || String(e) };
             }

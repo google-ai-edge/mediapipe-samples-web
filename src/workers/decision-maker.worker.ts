@@ -126,7 +126,7 @@ class DecisionMakerWorker extends BaseWorker<DecisionMaker> {
       (customTrue !== '' && customTrue !== DEFAULT_TRUE_DESC) ||
       (customFalse !== '' && customFalse !== DEFAULT_FALSE_DESC);
 
-    if (this.isEmbeddingGemma || hasCustomOptions || hasImage) {
+    if (hasCustomOptions || hasImage) {
       const cond = question.condition.trim();
       const trueDesc =
         customTrue && customTrue !== DEFAULT_TRUE_DESC
@@ -157,7 +157,11 @@ class DecisionMakerWorker extends BaseWorker<DecisionMaker> {
       };
     }
 
-    return dm.evaluateBoolean(text, question as any);
+    return dm.evaluateBoolean(text, {
+      condition: question.condition.trim(),
+      threshold,
+      ...(!this.isEmbeddingGemma && question.context ? { context: question.context } : {}),
+    } as any);
   }
 
   private async evaluateChoiceSmart(

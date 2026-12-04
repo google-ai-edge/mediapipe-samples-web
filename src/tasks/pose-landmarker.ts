@@ -1,6 +1,6 @@
 import { PoseLandmarker, PoseLandmarkerResult, DrawingUtils } from '@mediapipe/tasks-vision';
 import { BaseVisionTask } from '../components/base-vision-task';
-import { summarizeLandmarks } from '../components/test-hooks';
+import { isTestHookEnabled, summarizeLandmarks } from '../components/test-hooks';
 // @ts-ignore
 import template from '../templates/pose-landmarker.html?raw';
 // @ts-ignore
@@ -96,16 +96,18 @@ class PoseLandmarkerTask extends BaseVisionTask {
       minPosePresenceConfidence: this.minPosePresenceConfidence,
       minTrackingConfidence: this.minTrackingConfidence,
       numPoses: this.numPoses,
-      outputSegmentationMasks: this.outputSegmentationMasks,
+      outputSegmentationMasks: this.outputSegmentationMasks || isTestHookEnabled(),
     };
   }
 
   protected override readonly testTaskName = 'pose_landmarker';
 
-  protected override summarizeTestResult(result: PoseLandmarkerResult) {
+  protected override summarizeTestResult(
+    result: PoseLandmarkerResult & { maskStats?: Record<string, unknown> | null }
+  ) {
     return {
-      poses: (result.landmarks ?? []).map((landmarks) =>
-        summarizeLandmarks(landmarks, {
+      poses: (result.landmarks ?? []).map((landmarks) => ({
+        ...summarizeLandmarks(landmarks, {
           nose: 0,
           leftShoulder: 11,
           rightShoulder: 12,
@@ -115,8 +117,10 @@ class PoseLandmarkerTask extends BaseVisionTask {
           rightHip: 24,
           leftAnkle: 27,
           rightAnkle: 28,
-        })
-      ),
+        }),
+        landmarks: landmarks.map((p) => [p.x, p.y]),
+      })),
+      mask: result.maskStats ?? null,
     };
   }
 

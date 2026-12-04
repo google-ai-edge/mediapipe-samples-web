@@ -111,6 +111,7 @@ class GestureRecognizerTask extends BaseVisionTask {
         handedness: result.handedness?.[i]?.[0]?.categoryName ?? '',
         handednessDisplayName: result.handedness?.[i]?.[0]?.displayName ?? '',
         ...summarizeLandmarks(result.landmarks?.[i], { wrist: 0, thumbTip: 4, indexTip: 8 }),
+        landmarks: (result.landmarks?.[i] ?? []).map((p) => [p.x, p.y]),
       })),
     };
   }

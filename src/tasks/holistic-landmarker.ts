@@ -22,33 +22,93 @@ import {
   HandLandmarker,
 } from '@mediapipe/tasks-vision';
 import { BaseVisionTask } from '../components/base-vision-task';
-import { summarizeLandmarks } from '../components/test-hooks';
+import { isTestHookEnabled, summarizeLandmarks } from '../components/test-hooks';
 
 // @ts-ignore
 import template from '../templates/holistic-landmarker.html?raw';
 // @ts-ignore
 
 class HolisticLandmarkerTask extends BaseVisionTask {
+  private lastImageKey = '';
+  private workerRunningMode: 'IMAGE' | 'VIDEO' = 'IMAGE';
+
+  private resetWorker() {
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = undefined;
+    }
+    this.initWorker();
+  }
+
+  protected override async initializeTask(): Promise<void> {
+    this.lastImageKey = '';
+    this.workerRunningMode = this.runningMode;
+    this.resetWorker();
+    await super.initializeTask();
+  }
+
+  protected override async detectImage(image: HTMLImageElement) {
+    if (!this.worker || !this.isWorkerReady) return;
+    const key = `${image.naturalWidth}x${image.naturalHeight}:${image.dataset.uploadedName || image.src}`;
+    if ((this.lastImageKey && this.lastImageKey !== key) || this.workerRunningMode !== 'IMAGE') {
+      // HolisticLandmarker keeps temporal pose/segmentation-smoothing state per graph
+      // and leaks WASM memory across setOptions() on CPU; restart the worker cleanly.
+      this.runningMode = 'IMAGE';
+      await this.initializeTask();
+      return;
+    }
+    this.lastImageKey = key;
+    await super.detectImage(image);
+  }
+
+  protected override async enableCam() {
+    if (this.lastImageKey || this.workerRunningMode !== 'VIDEO') {
+      this.runningMode = 'VIDEO';
+      await this.initializeTask();
+    }
+    await super.enableCam();
+  }
+
   protected override getWorkerInitParams(): Record<string, any> {
+    if (isTestHookEnabled()) {
+      return {
+        outputFaceBlendshapes: true,
+        outputPoseSegmentationMasks: true,
+      };
+    }
     return {};
   }
 
   protected override readonly testTaskName = 'holistic_landmarker';
 
-  protected override summarizeTestResult(result: HolisticLandmarkerResult) {
+  protected override summarizeTestResult(
+    result: HolisticLandmarkerResult & { maskStats?: Record<string, unknown> | null }
+  ) {
+    const toInstances = (list?: Array<Array<{ x: number; y: number }>>) =>
+      (list ?? [])
+        .filter((l) => l && l.length > 0)
+        .map((landmarks) => ({ landmarks: landmarks.map((p) => [p.x, p.y]) }));
     return {
-      face: summarizeLandmarks(result.faceLandmarks?.[0], { noseTip: 1, chin: 152, forehead: 10 }),
-      pose: summarizeLandmarks(result.poseLandmarks?.[0], {
-        nose: 0,
-        leftShoulder: 11,
-        rightShoulder: 12,
-        leftHip: 23,
-        rightHip: 24,
-        leftAnkle: 27,
-        rightAnkle: 28,
-      }),
-      leftHand: summarizeLandmarks(result.leftHandLandmarks?.[0], { wrist: 0 }),
-      rightHand: summarizeLandmarks(result.rightHandLandmarks?.[0], { wrist: 0 }),
+      face: toInstances(result.faceLandmarks),
+      pose: toInstances(result.poseLandmarks),
+      leftHand: toInstances(result.leftHandLandmarks),
+      rightHand: toInstances(result.rightHandLandmarks),
+      blendshapeCount: result.faceBlendshapes?.[0]?.categories?.length ?? 0,
+      mask: result.maskStats ?? null,
+      summary: {
+        face: summarizeLandmarks(result.faceLandmarks?.[0], { noseTip: 1, chin: 152, forehead: 10 }),
+        pose: summarizeLandmarks(result.poseLandmarks?.[0], {
+          nose: 0,
+          leftShoulder: 11,
+          rightShoulder: 12,
+          leftHip: 23,
+          rightHip: 24,
+          leftAnkle: 27,
+          rightAnkle: 28,
+        }),
+        leftHand: summarizeLandmarks(result.leftHandLandmarks?.[0], { wrist: 0 }),
+        rightHand: summarizeLandmarks(result.rightHandLandmarks?.[0], { wrist: 0 }),
+      },
     };
   }
 

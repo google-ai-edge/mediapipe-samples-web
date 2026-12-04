@@ -18,6 +18,7 @@ import type { VoiceInfo, WordTimestamp } from '@mediapipe/tasks-audio';
 import { BaseTask, BaseTaskOptions } from '../components/base-task';
 import type { ModelSelectorConfig } from '../components/model-selector';
 import { TTS_MODELS, hostedModelDownloadUrl } from '../components/model-registry';
+import { isTestHookEnabled } from '../components/test-hooks';
 
 // @ts-ignore
 import template from '../templates/text-to-speech.html?raw';
@@ -157,6 +158,14 @@ class TextToSpeechTask extends BaseTask {
 
   // Output of the last utterance (for WAV export and visualization)
   private outputChunks: Float32Array[] = [];
+  private outputPieces: Array<{
+    chunkIndex: number;
+    isFinal: boolean;
+    samples: number;
+    sampleRateHz: number;
+    dtype: 'float32';
+    ndim: 1;
+  }> = [];
   private outputSampleRate = 24000;
   private wordTimestamps: WordTimestamp[] = [];
   private spokenText = '';
@@ -552,6 +561,7 @@ class TextToSpeechTask extends BaseTask {
     this.isSynthesizing = true;
     this.firstChunkMs = undefined;
     this.outputChunks = [];
+    this.outputPieces = [];
     this.wordTimestamps = [];
     this.renderedWordCount = 0;
     this.spokenText = fullText;
@@ -590,6 +600,8 @@ class TextToSpeechTask extends BaseTask {
     samples: Float32Array;
     sampleRateHz: number;
     wordTimestamps: WordTimestamp[];
+    chunkIndex?: number;
+    isFinal?: boolean;
     elapsedMs: number;
   }) {
     const { samples, sampleRateHz, wordTimestamps, elapsedMs } = data;
@@ -602,6 +614,14 @@ class TextToSpeechTask extends BaseTask {
     const audioOffsetSec = sampleRateHz > 0 ? this.totalSamples() / sampleRateHz : 0;
     this.outputSampleRate = sampleRateHz;
     this.outputChunks.push(samples);
+    this.outputPieces.push({
+      chunkIndex: typeof data.chunkIndex === 'number' ? data.chunkIndex : this.outputPieces.length,
+      isFinal: Boolean(data.isFinal),
+      samples: samples.length,
+      sampleRateHz,
+      dtype: 'float32',
+      ndim: 1,
+    });
 
     const audioSec = this.outputSampleRate > 0 ? this.totalSamples() / this.outputSampleRate : 0;
     this.setMetric('tts-metric-total', `${Math.round(elapsedMs)} ms`);
@@ -659,18 +679,40 @@ class TextToSpeechTask extends BaseTask {
     this.setMetric('tts-metric-total', `${Math.round(data.totalMs)} ms`);
     this.setMetric('tts-metric-audio', `${audioSec.toFixed(2)} s`);
     this.setMetric('tts-metric-rtf', audioSec > 0 ? (data.totalMs / 1000 / audioSec).toFixed(3) : '-');
-    this.publishTestResult('text_to_speech', () => ({
-      mode: this.requestedMode,
-      // The text sent to the model (the page can also start from a later sentence).
-      text: this.requestedText,
-      voiceId: this.voiceSelect.value,
-      cancelled: Boolean(data.cancelled),
-      sampleRateHz: this.outputSampleRate,
-      chunkCount: this.outputChunks.length,
-      durationSec: audioSec,
-      wordTimestampCount: this.wordTimestamps.length,
-      ...summarizeSamples(this.outputChunks),
-    }));
+    this.publishTestResult('text_to_speech', () => {
+      const sampleStats = summarizeSamples(this.outputChunks);
+      return {
+        mode: this.requestedMode,
+        // The text sent to the model (the page can also start from a later sentence).
+        text: this.requestedText,
+        voiceId: this.voiceSelect.value,
+        cancelled: Boolean(data.cancelled),
+        sampleRateHz: this.outputSampleRate,
+        chunkCount: this.outputChunks.length,
+        pieces: this.outputPieces,
+        durationSec: audioSec,
+        wordTimestampCount: this.wordTimestamps.length,
+        wordTimestamps: this.wordTimestamps.map((w) => ({
+          word: w.word,
+          startSec: w.startSec,
+          endSec: w.endSec,
+        })),
+        nonFinite: sampleStats.nonFiniteCount,
+        ...sampleStats,
+      };
+    });
+    if (isTestHookEnabled()) {
+      (window as any).__mpGetLastTtsWav = () => {
+        const buf = this.buildWavBuffer();
+        if (!buf) return null;
+        const bytes = new Uint8Array(buf);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        return btoa(binary);
+      };
+    }
 
     if (data.cancelled) {
       this.updateStatus('Stopped');
@@ -1132,9 +1174,9 @@ class TextToSpeechTask extends BaseTask {
 
   // --- WAV export -------------------------------------------------------
 
-  private downloadWav() {
+  private buildWavBuffer(): ArrayBuffer | null {
     const total = this.totalSamples();
-    if (total === 0) return;
+    if (total === 0) return null;
     const sampleRate = this.outputSampleRate;
     const buffer = new ArrayBuffer(44 + total * 2);
     const view = new DataView(buffer);
@@ -1161,6 +1203,12 @@ class TextToSpeechTask extends BaseTask {
         view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
       }
     }
+    return buffer;
+  }
+
+  private downloadWav() {
+    const buffer = this.buildWavBuffer();
+    if (!buffer) return;
     const url = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
     const a = document.createElement('a');
     a.href = url;
@@ -1170,6 +1218,7 @@ class TextToSpeechTask extends BaseTask {
   }
 
   public override cleanup() {
+    if (isTestHookEnabled()) delete (window as any).__mpGetLastTtsWav;
     this.stop();
     if (this.audioCtx) {
       this.audioCtx.close();

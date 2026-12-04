@@ -50,6 +50,7 @@ class ImageEmbedderTask extends BaseVisionTask {
         if (file) {
           const reader = new FileReader();
           reader.onload = (evt) => {
+            img.dataset.uploadedName = file.name;
             setImage(img, display, evt.target?.result as string);
           };
           reader.readAsDataURL(file);
@@ -70,8 +71,14 @@ class ImageEmbedderTask extends BaseVisionTask {
       btn.addEventListener('click', () => {
         const targetId = (btn as HTMLElement).dataset.target;
         const src = (btn as HTMLElement).dataset.src;
-        if (targetId === '1' && src && this.image1) setImage(this.image1, display1, src);
-        if (targetId === '2' && src && this.image2) setImage(this.image2, display2, src);
+        if (targetId === '1' && src && this.image1) {
+          delete this.image1.dataset.uploadedName;
+          setImage(this.image1, display1, src);
+        }
+        if (targetId === '2' && src && this.image2) {
+          delete this.image2.dataset.uploadedName;
+          setImage(this.image2, display2, src);
+        }
       });
     });
 
@@ -175,7 +182,8 @@ class ImageEmbedderTask extends BaseVisionTask {
     const bitmap2 = await createImageBitmap(img2);
 
     const fileName = (img: HTMLImageElement) =>
-      img.src.startsWith('data:') ? 'uploaded' : (new URL(img.src).pathname.split('/').pop() ?? '');
+      img.dataset.uploadedName ||
+      (img.src.startsWith('data:') ? 'uploaded' : (new URL(img.src).pathname.split('/').pop() ?? ''));
     this.pendingPairs.push([fileName(img1), fileName(img2)]);
     this.worker.postMessage(
       {
