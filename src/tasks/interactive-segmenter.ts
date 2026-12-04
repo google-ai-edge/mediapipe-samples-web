@@ -309,6 +309,7 @@ class InteractiveSegmenterTask extends BaseVisionTask {
         strokes: this.accumulatedStrokes,
         reqId,
         collectMaskStats: isTestHookEnabled(),
+        probes: isTestHookEnabled() ? (window as any).__mpInteractiveProbes : undefined,
       });
     } catch (err) {
       console.error(err);
@@ -567,12 +568,19 @@ class InteractiveSegmenterTask extends BaseVisionTask {
         const avgTime = this.updateInferenceTime(inferenceTime);
         this.updateStatus(`Done in ${Math.round(avgTime)}ms`);
         // Only real segmentations are published, not the empty result of a clear.
-        this.publishTestResult('interactive_segmenter', () => ({
-          mode: this.runningMode,
-          hasMask: Boolean(maskBitmap),
-          strokeCount: this.accumulatedStrokes.length,
-          maskStats: event.data.maskStats ?? null,
-        }));
+        this.publishTestResult('interactive_segmenter', () => {
+          const isVideo = this.runningMode === 'VIDEO';
+          const testImage = document.getElementById('test-image') as HTMLImageElement | null;
+          return {
+            mode: this.runningMode,
+            image: isVideo ? null : testImage?.dataset.uploadedName || testImage?.src || null,
+            imageWidth: isVideo ? (this.video?.videoWidth ?? 0) : (testImage?.naturalWidth ?? 0),
+            imageHeight: isVideo ? (this.video?.videoHeight ?? 0) : (testImage?.naturalHeight ?? 0),
+            hasMask: Boolean(maskBitmap),
+            strokeCount: this.accumulatedStrokes.length,
+            maskStats: event.data.maskStats ?? null,
+          };
+        });
       }
 
       if (this.currentMaskBitmap) {

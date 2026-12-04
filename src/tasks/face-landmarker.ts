@@ -102,13 +102,20 @@ class FaceLandmarkerTask extends BaseVisionTask {
   protected override readonly testTaskName = 'face_landmarker';
 
   protected override summarizeTestResult(result: FaceLandmarkerResult) {
+    const values: Record<string, number> = {};
+    for (const c of result.faceBlendshapes?.[0]?.categories ?? []) {
+      values[c.categoryName] = c.score;
+    }
     return {
       // Face mesh indices: 1 nose tip, 152 chin, 10 forehead, 33 / 263 outer eye corners.
-      faces: (result.faceLandmarks ?? []).map((landmarks) =>
-        summarizeLandmarks(landmarks, { noseTip: 1, chin: 152, forehead: 10, rightEyeOuter: 33, leftEyeOuter: 263 })
-      ),
+      faces: (result.faceLandmarks ?? []).map((landmarks) => ({
+        ...summarizeLandmarks(landmarks, { noseTip: 1, chin: 152, forehead: 10, rightEyeOuter: 33, leftEyeOuter: 263 }),
+        landmarks: landmarks.map((p) => [p.x, p.y]),
+      })),
       blendshapeCounts: (result.faceBlendshapes ?? []).map((b) => b.categories.length),
       matrixCount: (result.facialTransformationMatrixes ?? []).length,
+      matrixShapes: (result.facialTransformationMatrixes ?? []).map((m) => [m.rows, m.columns]),
+      values,
     };
   }
 

@@ -112,6 +112,7 @@ class HandLandmarkerTask extends BaseVisionTask {
           ringTip: 16,
           pinkyTip: 20,
         }),
+        landmarks: landmarks.map((p) => [p.x, p.y]),
       })),
     };
   }

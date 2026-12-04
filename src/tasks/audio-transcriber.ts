@@ -185,7 +185,13 @@ class AudioTranscriberTask extends BaseAudioTask {
       // True once the whole file or recording has been transcribed.
       final: data.final,
       transcript: this.transcriptText(),
-      segments: this.finalSegments.map((s) => ({ text: s.transcript.trim(), fromMs: s.fromTimestampMs })),
+      segments: this.finalSegments.map((s) => ({
+        text: s.transcript.trim(),
+        transcript: s.transcript.trim(),
+        isFinal: Boolean(s.isFinal),
+        fromMs: s.fromTimestampMs,
+        toMs: s.toTimestampMs,
+      })),
       audioMs: this.totalAudioMs,
     }));
 

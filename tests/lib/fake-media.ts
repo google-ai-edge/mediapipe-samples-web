@@ -26,14 +26,19 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { chromium, type Page } from '@playwright/test';
 
-const MIME_BY_EXTENSION = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' };
+const MIME_BY_EXTENSION: Record<string, string> = {
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.png': 'image/png',
+};
 
 /**
  * Decodes an image in the browser and returns it as one I420 frame, the pixel
  * format Y4M uses. Runs inside the page.
  */
-async function imageToI420InPage({ dataUrl }) {
+async function imageToI420InPage({ dataUrl }: { dataUrl: string }) {
   const img = new Image();
   img.src = dataUrl;
   await img.decode();
@@ -43,14 +48,14 @@ async function imageToI420InPage({ dataUrl }) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d')!;
   ctx.drawImage(img, 0, 0);
   const rgba = ctx.getImageData(0, 0, width, height).data;
 
   const ySize = width * height;
   const cSize = ySize / 4;
   const out = new Uint8Array(ySize + 2 * cSize);
-  const clamp = (v) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+  const clamp = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
   // Full-range BT.601, matching the "C420jpeg" colour space named in the header.
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -85,7 +90,7 @@ async function imageToI420InPage({ dataUrl }) {
 
   let binary = '';
   for (let i = 0; i < out.length; i += 0x8000) {
-    binary += String.fromCharCode.apply(null, out.subarray(i, i + 0x8000));
+    binary += String.fromCharCode.apply(null, Array.from(out.subarray(i, i + 0x8000)));
   }
   return { width, height, base64: btoa(binary) };
 }
@@ -94,20 +99,56 @@ async function imageToI420InPage({ dataUrl }) {
  * Writes `outPath`, a one-frame Y4M video of the image in `imageBytes`, using
  * `page` (any open browser page) to decode the image.
  */
-export async function writeFakeCameraVideo(page, imageBytes, extension, outPath) {
+export async function writeFakeCameraVideo(
+  page: Page,
+  imageBytes: Uint8Array | Buffer,
+  extension: string,
+  outPath: string
+): Promise<{ width: number; height: number }> {
   const mime = MIME_BY_EXTENSION[extension.toLowerCase()];
   if (!mime) throw new Error(`Unsupported image type for the fake camera: ${extension}`);
   const dataUrl = `data:${mime};base64,${Buffer.from(imageBytes).toString('base64')}`;
   const frame = await page.evaluate(imageToI420InPage, { dataUrl });
   const header = Buffer.from(`YUV4MPEG2 W${frame.width} H${frame.height} F30:1 Ip A1:1 C420jpeg\n`, 'ascii');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, Buffer.concat([header, Buffer.from('FRAME\n', 'ascii'), Buffer.from(frame.base64, 'base64')]));
+  fs.writeFileSync(
+    outPath,
+    Buffer.concat([header, Buffer.from('FRAME\n', 'ascii'), Buffer.from(frame.base64, 'base64')])
+  );
   return { width: frame.width, height: frame.height };
 }
 
+/** Converts `imagePath` to a cached one-frame Y4M file in `cacheDir` if not already present. */
+export async function ensureFakeCameraVideo(
+  imagePath: string,
+  cacheDir: string,
+  converterPage?: Page
+): Promise<string> {
+  const stem = path.parse(imagePath).name;
+  const outPath = path.join(cacheDir, `${stem}.y4m`);
+  if (fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
+    return outPath;
+  }
+  const bytes = fs.readFileSync(imagePath);
+  const ext = path.extname(imagePath);
+  if (converterPage) {
+    await writeFakeCameraVideo(converterPage, bytes, ext, outPath);
+    return outPath;
+  }
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await writeFakeCameraVideo(page, bytes, ext, outPath);
+    await page.close();
+  } finally {
+    await browser.close();
+  }
+  return outPath;
+}
+
 /** Chrome flags that feed a video file to the fake camera and a WAV file to the fake microphone. */
-export function fakeMediaLaunchArgs({ video, audio }) {
-  const args = [];
+export function fakeMediaLaunchArgs({ video, audio }: { video?: string | null; audio?: string | null }): string[] {
+  const args: string[] = [];
   if (video) args.push(`--use-file-for-fake-video-capture=${video}`);
   if (audio) args.push(`--use-file-for-fake-audio-capture=${audio}`);
   return args;

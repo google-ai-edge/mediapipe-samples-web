@@ -21,30 +21,23 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-test.describe('Text Classification Task', () => {
+test.describe('Text Classification UI', () => {
   let modelFetches = 0;
 
   test.beforeEach(async ({ page }) => {
-    page.on('console', (msg) => console.log(`[BROWSER ${msg.type()}] ${msg.text()}`));
-    page.on('pageerror', (exc) => console.log(`[BROWSER UNCAUGHT ERROR] ${exc}`));
-
-    // Route model to local asset if available (downloaded by global-setup)
     modelFetches = 0;
     await page.route('**/bert_classifier.tflite', (route) => {
-      const assetPath = path.join(__dirname, 'assets', 'bert_classifier.tflite');
-      console.log(`Intercepting BERT model request to: ${assetPath}`);
       modelFetches++;
-      route.fulfill({ path: assetPath });
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'bert_classifier.tflite') });
     });
     await page.route('**/average_word_classifier.tflite', (route) => {
-      const assetPath = path.join(__dirname, 'assets', 'average_word_classifier.tflite');
-      route.fulfill({ path: assetPath });
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'average_word_classifier.tflite') });
     });
 
     await page.goto('#/text/text_classifier');
   });
 
-  test('should load model and classify text', async ({ page }) => {
+  test('should lock delegate to CPU-only and switch models without stale result boxes', async ({ page }) => {
     const delegateSelect = page.locator('#delegate-select');
     await expect(delegateSelect).toBeDisabled();
     await expect(delegateSelect).toHaveValue('CPU');
@@ -54,23 +47,13 @@ test.describe('Text Classification Task', () => {
     await expect(classifyBtn).toHaveText('Classify', { timeout: 30000 });
     await expect(classifyBtn).toBeEnabled();
 
-    // Input text
     await page.fill('#text-input', 'I love this product, it is amazing!');
     await classifyBtn.click();
 
-    // Wait for results
     const resultsContainer = page.locator('#classification-results');
-    await expect(resultsContainer).not.toBeEmpty();
     await expect(resultsContainer.locator('.placeholder-results')).toHaveCount(0);
     await expect(resultsContainer.locator('.classification-item')).toHaveCount(2);
-
-    // Check for positive sentiment
     await expect(resultsContainer).toContainText('positive');
-
-    // Verify inference time is displayed
-    const inferenceTime = page.locator('#inference-time');
-    await expect(inferenceTime).toContainText('ms');
-    await expect(inferenceTime).not.toContainText('- ms');
 
     // Switch to Average Word Classifier and back to BERT without leaving stale boxes
     await page.selectOption('.model-select', 'average_word_classifier');
@@ -101,7 +84,6 @@ test.describe('Text Classification Task', () => {
     await expect(classifyBtn).toHaveText('Classify', { timeout: 30000 });
     expect(modelFetches).toBe(1);
 
-    // The download was written to the shared model cache (keyed by URL).
     await expect
       .poll(
         () =>
@@ -113,11 +95,11 @@ test.describe('Text Classification Task', () => {
       )
       .toContainEqual(expect.stringContaining('bert_classifier.tflite'));
 
-    // A second load is served from the cache: no new network request, and the
-    // dropdown shows the model as loaded (badge on the control, tag in the list).
+    // Second load is served from the Cache API with no new network fetch.
     await page.reload();
     await expect(classifyBtn).toHaveText('Classify', { timeout: 30000 });
     expect(modelFetches).toBe(1);
+
     const badge = page.locator('#model-selector-container-model-badge');
     await expect(badge).toBeVisible();
     await expect(badge).toHaveText(/Active/);

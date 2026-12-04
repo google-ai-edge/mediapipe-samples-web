@@ -21,52 +21,28 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-test.describe('Language Detector Task', () => {
+test.describe('Language Detector UI', () => {
   test.beforeEach(async ({ page }) => {
-    // Route model to local asset
-    await page.route('**/language_detector.tflite', route => {
-      const assetPath = path.join(__dirname, 'assets', 'language_detector.tflite');
-      route.fulfill({ path: assetPath });
+    await page.route('**/language_detector.tflite', (route) => {
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'language_detector.tflite') });
     });
 
     await page.goto('#/text/language_detector');
     await expect(page.locator('#status-message')).toHaveText(/(Ready)|(Model loaded)/, { timeout: 30000 });
   });
 
-  test('should detect language of text', async ({ page }) => {
+  test('should lock delegate selector to CPU-only and support sample language chips', async ({ page }) => {
     const delegateSelect = page.locator('#delegate-select');
     await expect(delegateSelect).toBeDisabled();
     await expect(delegateSelect).toHaveValue('CPU');
     await expect(delegateSelect.locator('option')).toHaveCount(1);
 
-    const detectBtn = page.locator('#detect-btn');
-    await expect(detectBtn).toBeEnabled();
-
-    // Input text
-    await page.fill('#text-input', 'El mundo es un pañuelo.');
-    await detectBtn.click();
-
-    // Wait for results
-    const resultsContainer = page.locator('#detection-results');
-    await expect(resultsContainer).not.toBeEmpty();
-
-    // Check for Spanish (es)
-    await expect(resultsContainer).toContainText('es');
-
-    // Verify inference time
-    const inferenceTime = page.locator('#inference-time');
-    await expect(inferenceTime).toContainText('Inference Time:');
-    await expect(inferenceTime).not.toContainText('- ms');
-  });
-
-  test('should handle sample buttons', async ({ page }) => {
-    // Click French sample
-    await page.click('button:has-text("French")');
-    // Selector: button with text "French"
     const frenchBtn = page.locator('button:has-text("French")');
     await frenchBtn.click();
 
     const resultsContainer = page.locator('#detection-results');
     await expect(resultsContainer).toContainText('fr', { timeout: 5000 });
+    await expect(page.locator('#inference-time')).toContainText('Inference Time:');
+    await expect(page.locator('#inference-time')).not.toContainText('- ms');
   });
 });

@@ -30,7 +30,7 @@ test.describe('Audio Classifier Task', () => {
 
     await page.route('**/yamnet.tflite', route => {
       console.log('Route matched for yamnet.tflite');
-      route.fulfill({ path: path.join(__dirname, 'assets', 'yamnet.tflite') });
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'yamnet.tflite') });
     });
     await page.goto('/#/audio/audio_classifier');
     // Wait for connection

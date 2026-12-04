@@ -38,10 +38,10 @@ async function isCached(page: Page, part: string): Promise<boolean> {
 test.describe('Model cache: delete the active model', () => {
   test.beforeEach(async ({ page }) => {
     await page.route('**/bert_classifier.tflite', (route) =>
-      route.fulfill({ path: path.join(__dirname, 'assets', 'bert_classifier.tflite') })
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'bert_classifier.tflite') })
     );
     await page.route('**/average_word_classifier.tflite', (route) =>
-      route.fulfill({ path: path.join(__dirname, 'assets', 'average_word_classifier.tflite') })
+      route.fulfill({ path: path.join(__dirname, '..', 'assets', 'average_word_classifier.tflite') })
     );
     await page.goto('#/text/text_classifier');
   });
