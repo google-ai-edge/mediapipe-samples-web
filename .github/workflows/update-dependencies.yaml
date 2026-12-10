@@ -4,7 +4,18 @@ on:
   schedule:
     # Run at 00:00 every day
     - cron: '0 0 * * *'
-  workflow_dispatch: # Allow manual triggering
+  workflow_dispatch: # Allow manual triggering and targeted release dispatches
+    inputs:
+      mediapipe_version:
+        description: 'Target @mediapipe/tasks-* semver version (leave empty for full dependency update)'
+        type: string
+        required: false
+        default: ''
+      merge_release_branch:
+        description: 'Merge origin/release into the PR branch before updating dependencies'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +33,56 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           token: ${{ secrets.MEDIAPIPEBOT }}
+          fetch-depth: 0
+
+      - name: Prepare PR branch and optional release merge
+        id: prepare
+        env:
+          MP_VERSION: ${{ inputs.mediapipe_version }}
+          MERGE_RELEASE_BRANCH: ${{ inputs.merge_release_branch }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "$MP_VERSION" ]]; then
+            if [[ ! "$MP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9._-]+)?$ ]]; then
+              echo "::error::Invalid mediapipe_version '${MP_VERSION}'. Expected semver matching ^\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?$."
+              exit 1
+            fi
+            BRANCH_NAME="chore/update-mediapipe-${MP_VERSION}"
+          else
+            BRANCH_NAME="chore/auto-update-dependencies"
+          fi
+
+          git config user.name "mediapipe-bot"
+          git config user.email "mediapipe-bot@google.com"
+
+          git checkout -B "$BRANCH_NAME"
+
+          RELEASE_MERGED="false"
+          if [[ "$MERGE_RELEASE_BRANCH" == "true" ]]; then
+            if git ls-remote --exit-code --heads origin release >/dev/null 2>&1; then
+              git fetch origin release
+              if git merge-base --is-ancestor origin/release HEAD; then
+                echo "origin/release is already merged into main; no merge needed."
+              else
+                echo "Merging origin/release into ${BRANCH_NAME}..."
+                if ! git merge --no-edit origin/release; then
+                  echo "::error::Merge conflict while merging origin/release into ${BRANCH_NAME}."
+                  echo "Conflicting files:"
+                  git diff --name-only --diff-filter=U || true
+                  exit 1
+                fi
+                RELEASE_MERGED="true"
+              fi
+            else
+              echo "origin/release branch does not exist; skipping merge."
+            fi
+          fi
+
+          {
+            echo "branch_name=${BRANCH_NAME}"
+            echo "release_merged=${RELEASE_MERGED}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Checkout shared validation spec
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -41,11 +102,43 @@ jobs:
           node-version: '20'
           cache: 'pnpm'
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
       - name: Update dependencies
-        run: pnpm up --latest
+        env:
+          MP_VERSION: ${{ inputs.mediapipe_version }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$MP_VERSION" ]]; then
+            node --input-type=module -e '
+              import fs from "node:fs";
+              const version = process.env.MP_VERSION;
+              const target = `^${version}`;
+              const pkgPath = "package.json";
+              const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+              const sections = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+              const updated = [];
+              for (const section of sections) {
+                const deps = pkg[section];
+                if (!deps || typeof deps !== "object") continue;
+                for (const name of Object.keys(deps)) {
+                  if (name.startsWith("@mediapipe/tasks-")) {
+                    const prev = deps[name];
+                    deps[name] = target;
+                    updated.push(`${section}.${name}: ${prev} -> ${target}`);
+                  }
+                }
+              }
+              if (updated.length === 0) {
+                console.error("No @mediapipe/tasks-* dependencies found in package.json");
+                process.exit(1);
+              }
+              fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+              console.log("Updated MediaPipe packages:\n" + updated.join("\n"));
+            '
+            pnpm install --no-frozen-lockfile
+          else
+            pnpm install --frozen-lockfile
+            pnpm up --latest
+          fi
 
       - name: Install Playwright Browsers
         run: pnpm exec playwright install chrome chromium --with-deps || pnpm exec playwright install chromium --with-deps
@@ -83,21 +176,57 @@ jobs:
         if: success()
         env:
           GITHUB_TOKEN: ${{ secrets.MEDIAPIPEBOT }}
+          MP_VERSION: ${{ inputs.mediapipe_version }}
+          BRANCH_NAME: ${{ steps.prepare.outputs.branch_name }}
+          RELEASE_MERGED: ${{ steps.prepare.outputs.release_merged }}
         run: |
+          set -euo pipefail
+
           git config user.name "mediapipe-bot"
           git config user.email "mediapipe-bot@google.com"
 
-          if [[ -n "$(git status --porcelain)" ]]; then
-            BRANCH_NAME="chore/auto-update-dependencies"
-            git checkout -b $BRANCH_NAME
-            git add -A
-            git commit -m "chore(deps): update all dependencies to latest"
-            git push origin $BRANCH_NAME --force
-
-            gh pr create --title "Automated Dependency Updates" \
-              --body "Automated dependency updates triggered by daily GitHub Action schedule." \
-              --base main \
-              --head $BRANCH_NAME || true
+          if [[ -n "$MP_VERSION" ]]; then
+            COMMIT_MSG="chore(deps): update @mediapipe/tasks-* to ${MP_VERSION}"
+            PR_TITLE="Update MediaPipe Web Tasks to ${MP_VERSION}"
+            if [[ "$RELEASE_MERGED" == "true" ]]; then
+              PR_BODY="Updates \`@mediapipe/tasks-*\` dependencies to \`${MP_VERSION}\` and merges staged sample updates from \`origin/release\`."
+            else
+              PR_BODY="Updates \`@mediapipe/tasks-*\` dependencies to \`${MP_VERSION}\`."
+            fi
           else
-            echo "No changes to commit."
+            COMMIT_MSG="chore(deps): update all dependencies to latest"
+            PR_TITLE="Automated Dependency Updates"
+            if [[ "$RELEASE_MERGED" == "true" ]]; then
+              PR_BODY="Automated dependency updates triggered by GitHub Actions, including staged sample updates merged from \`origin/release\`."
+            else
+              PR_BODY="Automated dependency updates triggered by daily GitHub Action schedule."
+            fi
+          fi
+
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git add -A
+            git commit -m "$COMMIT_MSG"
+          fi
+
+          COMMITS_AHEAD="$(git rev-list --count origin/main..HEAD)"
+          if [[ "$COMMITS_AHEAD" -eq 0 ]]; then
+            echo "No changes relative to origin/main."
+            exit 0
+          fi
+
+          git push origin "$BRANCH_NAME" --force
+
+          if ! gh pr create \
+            --title "$PR_TITLE" \
+            --body "$PR_BODY" \
+            --base main \
+            --head "$BRANCH_NAME"; then
+            EXISTING_PR="$(gh pr list --base main --head "$BRANCH_NAME" --state open --json number --jq '.[0].number // empty')"
+            if [[ -n "$EXISTING_PR" ]]; then
+              echo "Updating existing open PR #${EXISTING_PR} for ${BRANCH_NAME}."
+              gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$PR_BODY"
+            else
+              echo "::error::Failed to create PR and no existing open PR found for ${BRANCH_NAME}."
+              exit 1
+            fi
           fi
