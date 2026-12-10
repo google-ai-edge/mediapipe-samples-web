@@ -6,26 +6,39 @@ on:
     - cron: '0 0 * * *'
   workflow_dispatch: # Allow manual triggering
 
+permissions:
+  contents: read
+
 jobs:
   update-dependencies:
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     permissions:
       contents: write
       pull-requests: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           token: ${{ secrets.MEDIAPIPEBOT }}
 
+      - name: Checkout shared validation spec
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: google-ai-edge/mediapipe-samples
+          path: .cache/mediapipe-samples
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/release_validate
+
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '20' 
+          node-version: '20'
           cache: 'pnpm'
 
       - name: Install dependencies
@@ -35,11 +48,36 @@ jobs:
         run: pnpm up --latest
 
       - name: Install Playwright Browsers
-        run: pnpm exec playwright install chromium --with-deps
+        run: pnpm exec playwright install chrome chromium --with-deps || pnpm exec playwright install chromium --with-deps
 
-      - name: Run E2E Tests
-        timeout-minutes: 10
-        run: pnpm run test
+      - name: Run UI Tests
+        timeout-minutes: 15
+        env:
+          MEDIAPIPE_SPEC_DIR: ${{ github.workspace }}/.cache/mediapipe-samples/.github/scripts/release_validate
+          RELEASE_VALIDATION_GPU: software
+        run: pnpm run test:ui
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Run Spec Validation Tests
+        timeout-minutes: 50
+        env:
+          MEDIAPIPE_SPEC_DIR: ${{ github.workspace }}/.cache/mediapipe-samples/.github/scripts/release_validate
+          RELEASE_VALIDATION_GPU: software
+          PLAYWRIGHT_USE_PREVIEW: '1'
+        run: pnpm exec playwright test --project=spec-validation --grep-invert @large
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-report-deps
+          path: |
+            playwright-report
+            .cache/observations.json
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Create Pull Request with CLI
         if: success()

@@ -660,7 +660,9 @@ export class SpecBrowserSession {
     this.baseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
     this.appOrigin = new URL(this.baseUrl).origin;
     this.userDataDir = path.resolve(
-      userDataDir || process.env.MEDIAPIPE_USER_DATA_DIR || path.join(os.tmpdir(), 'mp-release-chrome-profile')
+      userDataDir ||
+        process.env.MEDIAPIPE_USER_DATA_DIR ||
+        path.join(os.tmpdir(), `mp-release-chrome-profile-${process.pid}`)
     );
     this.mediaCacheDir = path.join(DEFAULT_CACHE_DIR, 'fake-media');
   }

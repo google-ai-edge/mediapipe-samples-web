@@ -73,6 +73,10 @@ export default class ObservationsReporter implements Reporter {
   private resultsById = new Map<string, SpecObservationEntry>();
   private beforeAllError: string | null = null;
 
+  printsToStdio() {
+    return false;
+  }
+
   onBegin(_config: FullConfig, _suite: Suite) {
     this.startedAt = new Date().toISOString();
     this.environment = {};
