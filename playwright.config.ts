@@ -19,7 +19,7 @@ export default defineConfig({
   workers: 1,
   reporter: process.env.MEDIAPIPE_OBSERVATIONS_OUT
     ? [['list'], ['./tests/lib/observations-reporter.ts']]
-    : [['html'], ['./tests/lib/observations-reporter.ts']],
+    : [['list'], ['html', { open: 'never' }], ['./tests/lib/observations-reporter.ts']],
   snapshotPathTemplate: '{testDir}/__snapshots__/{arg}{ext}',
   use: {
     baseURL,
