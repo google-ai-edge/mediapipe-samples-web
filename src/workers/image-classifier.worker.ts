@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { ImageClassifier, ImageClassifierResult } from '@mediapipe/tasks-vision';
+import { ImageClassifier, ImageClassifierResult, FilesetResolver } from '@mediapipe/tasks-vision';
 import { BaseWorker } from './base-worker';
 
 class ImageClassifierWorker extends BaseWorker<ImageClassifier> {
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await ImageClassifier.createFromOptions(vision, {

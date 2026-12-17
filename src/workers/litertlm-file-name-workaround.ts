@@ -56,7 +56,7 @@ export function litertLmFileNameFor(source: string | undefined): string | undefi
  * "model.litertlm", or undefined to keep the default. Must be called before the
  * task's Wasm loader runs.
  */
-export function installLitertLmFileNameWorkaround(getModelFileName: () => string | undefined) {
+export function installLitertLmFileNameWorkaround(getModelFileName: () => string | undefined): void {
   const g = globalThis as any;
   let factory: any = g.ModuleFactory;
   const wrap = (f: any) =>

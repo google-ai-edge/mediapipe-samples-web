@@ -15,7 +15,8 @@
  */
 
 import type { TranscriptionSegment } from '@mediapipe/tasks-audio';
-import { BaseAudioTask, BaseAudioTaskOptions } from '../components/base-audio-task';
+import { BaseAudioTask } from '../components/base-audio-task';
+import type { BaseTaskOptions } from '../components/base-task';
 import type { ModelSelectorConfig } from '../components/model-selector';
 import { ASR_MODELS, hostedModelDownloadUrl } from '../components/model-registry';
 
@@ -29,7 +30,34 @@ const FILE_CHUNK_SECONDS = 2;
 
 const DEFAULT_MODEL = ASR_MODELS[0];
 
+/** Additional pre-configured model entry supplied by an embedder of `setupAudioTranscriber`. */
+export interface ExtraAudioTranscriberModel {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly sizeBytes?: number;
+  readonly workerOptions?: Record<string, unknown>;
+}
+
+/** Optional customization hooks for `setupAudioTranscriber`. */
+export interface AudioTranscriberSetupOptions {
+  readonly extraModels?: readonly ExtraAudioTranscriberModel[];
+  readonly accept?: string;
+  readonly uploadLabel?: string;
+}
+
+interface ResolvedAsrModel {
+  readonly id: string;
+  readonly name: string;
+  readonly url: string;
+  readonly sizeBytes?: number;
+  readonly workerOptions?: Record<string, unknown>;
+}
+
 class AudioTranscriberTask extends BaseAudioTask {
+  private readonly asrModels: readonly ResolvedAsrModel[];
+  private readonly selectorAccept: string;
+  private readonly selectorUploadLabel: string;
   private enableInterimResults = true;
 
   // Transcript state
@@ -67,23 +95,33 @@ class AudioTranscriberTask extends BaseAudioTask {
   private copyBtn!: HTMLButtonElement;
   private clearBtn!: HTMLButtonElement;
   private rtfEl!: HTMLElement;
+  private selectedFile: File | null = null;
 
-  constructor(options: BaseAudioTaskOptions) {
+  constructor(options: BaseTaskOptions, setupOptions?: AudioTranscriberSetupOptions) {
     super(options);
+    const defaultModels: ResolvedAsrModel[] = ASR_MODELS.map((m) => ({
+      id: m.id,
+      name: m.name,
+      url: hostedModelDownloadUrl(m),
+    }));
+    const extraModels: ResolvedAsrModel[] = (setupOptions?.extraModels ?? []).map((m) => ({ ...m }));
+    this.asrModels = [...defaultModels, ...extraModels];
+    this.selectorAccept = setupOptions?.accept ?? '.litertlm';
+    this.selectorUploadLabel = setupOptions?.uploadLabel ?? 'Choose .litertlm File';
   }
 
   protected override getModelSelectorConfig(): ModelSelectorConfig {
     // The models are 100-700 MB: only download once the user asks for it.
     return {
       autoLoad: false,
-      accept: '.litertlm',
-      uploadLabel: 'Choose .litertlm File',
+      accept: this.selectorAccept,
+      uploadLabel: this.selectorUploadLabel,
       resolveUrl: (value) => this.resolveModelUrl(value),
       preferCached: true,
     };
   }
 
-  protected override onInitializeUI() {
+  protected override onInitializeUI(): void {
     this.canvasElement = document.getElementById('waveform-canvas') as HTMLCanvasElement;
     if (this.canvasElement) {
       this.canvasCtx = this.canvasElement.getContext('2d')!;
@@ -94,15 +132,22 @@ class AudioTranscriberTask extends BaseAudioTask {
     this.rtfEl = document.getElementById('asr-rtf') as HTMLElement;
 
     this.modelSelector?.updateOptions(
-      ASR_MODELS.map((m) => ({ label: m.name, value: m.id, isDefault: m.id === DEFAULT_MODEL.id }))
+      this.asrModels.map((m) => ({
+        label: m.name,
+        value: m.id,
+        isDefault: m.id === this.asrModels[0].id,
+        size: m.sizeBytes,
+      }))
     );
 
-    const interimCheckbox = document.getElementById('interim-results') as HTMLInputElement;
-    interimCheckbox.addEventListener('change', () => {
-      this.enableInterimResults = interimCheckbox.checked;
-      // Interim results are an engine option: reload if a model is active.
-      if (this.modelRequested) this.initializeTask();
-    });
+    const interimCheckbox = document.getElementById('interim-results');
+    if (interimCheckbox instanceof HTMLInputElement) {
+      interimCheckbox.addEventListener('change', () => {
+        this.enableInterimResults = interimCheckbox.checked;
+        // Interim results are an engine option: reload if a model is active.
+        if (this.modelRequested) void this.initializeTask();
+      });
+    }
 
     this.copyBtn.addEventListener('click', () => {
       navigator.clipboard?.writeText(this.transcriptText());
@@ -113,14 +158,16 @@ class AudioTranscriberTask extends BaseAudioTask {
   }
 
   protected override resolveModelUrl(modelName: string): string | undefined {
-    const model = ASR_MODELS.find((m) => m.id === modelName);
-    return model ? hostedModelDownloadUrl(model) : undefined;
+    const model = this.asrModels.find((m) => m.id === modelName);
+    return model?.url;
   }
 
   protected override getWorkerInitParams(): Record<string, any> {
+    const selectedModel = this.asrModels.find((m) => m.id === this.currentModel);
     return {
       sampleRateHz: SAMPLE_RATE_HZ,
       enableInterimResults: this.enableInterimResults,
+      ...(selectedModel?.workerOptions ?? {}),
     };
   }
 
@@ -134,14 +181,16 @@ class AudioTranscriberTask extends BaseAudioTask {
     await super.initializeTask();
   }
 
-  protected override handleInitDone(data?: any) {
+  protected override handleInitDone(data?: any): void {
     super.handleInitDone(data);
     if (!this.isWorkerReady) return;
     this.setRecordingEnabled(true);
-    this.setFileButtonEnabled(true);
+    if (this.selectedFile) {
+      this.setFileButtonEnabled(true);
+    }
   }
 
-  protected override handleWorkerMessage(event: MessageEvent) {
+  protected override handleWorkerMessage(event: MessageEvent): void {
     const data = event.data;
     if (data.type === 'TRANSCRIPTION_RESULT') {
       this.handleResult(data);
@@ -235,7 +284,7 @@ class AudioTranscriberTask extends BaseAudioTask {
 
   // --- Microphone -------------------------------------------------------
 
-  protected override async startRecording() {
+  protected override async startRecording(): Promise<void> {
     this.clearTranscript();
     this.sessionId++;
     this.chunkInFlight = false;
@@ -244,7 +293,7 @@ class AudioTranscriberTask extends BaseAudioTask {
     if (this.isRecording) this.updateStatus('Listening...');
   }
 
-  protected override stopRecording() {
+  protected override stopRecording(): void {
     const wasRecording = this.isRecording;
     // BaseAudioTask.stopRecording() clears the results; keep the transcript.
     this.pendingFinish = wasRecording;
@@ -269,15 +318,18 @@ class AudioTranscriberTask extends BaseAudioTask {
 
   // --- File -------------------------------------------------------------
 
-  protected override onAudioFileLoaded(file: File) {
-    const runBtn = document.getElementById('run-file-transcription') as HTMLButtonElement;
-    if (!runBtn) return;
+  protected override onAudioFileLoaded(file: File): void {
+    this.selectedFile = file;
+    const runBtn = document.getElementById('run-file-transcription');
+    if (!(runBtn instanceof HTMLButtonElement)) return;
     this.setFileButtonEnabled(this.isWorkerReady);
     runBtn.onclick = async () => {
+      const selectedFile = this.selectedFile;
+      if (!selectedFile) return;
       this.setFileButtonEnabled(false);
       this.updateStatus('Decoding audio...');
       try {
-        await this.transcribeFile(file);
+        await this.transcribeFile(selectedFile);
       } catch (err: any) {
         console.error(err);
         this.updateStatus(`File Error: ${err?.message ?? err}`);
@@ -464,21 +516,28 @@ function formatTime(ms: number): string {
 
 let activeTask: AudioTranscriberTask | null = null;
 
-export async function setupAudioTranscriber(container: HTMLElement) {
-  activeTask = new AudioTranscriberTask({
-    container,
-    template,
-    defaultModelName: DEFAULT_MODEL.id,
-    defaultModelUrl: hostedModelDownloadUrl(DEFAULT_MODEL),
-    workerFactory: () =>
-      new Worker(new URL('../workers/audio-transcriber.worker.ts', import.meta.url), { type: 'module' }),
-    defaultDelegate: 'GPU',
-  });
+export async function setupAudioTranscriber(
+  container: HTMLElement,
+  setupOptions?: AudioTranscriberSetupOptions
+): Promise<void> {
+  const defaultModel = setupOptions?.extraModels?.find((m) => m.id === DEFAULT_MODEL.id);
+  activeTask = new AudioTranscriberTask(
+    {
+      container,
+      template,
+      defaultModelName: DEFAULT_MODEL.id,
+      defaultModelUrl: defaultModel?.url ?? hostedModelDownloadUrl(DEFAULT_MODEL),
+      workerFactory: () =>
+        new Worker(new URL('../workers/audio-transcriber.worker.ts', import.meta.url), { type: 'module' }),
+      defaultDelegate: 'GPU',
+    },
+    setupOptions
+  );
 
   await activeTask.initialize();
 }
 
-export function cleanupAudioTranscriber() {
+export function cleanupAudioTranscriber(): void {
   if (activeTask) {
     activeTask.cleanup();
     activeTask = null;

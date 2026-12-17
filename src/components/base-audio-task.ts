@@ -19,6 +19,10 @@ import { BaseTask, BaseTaskOptions } from './base-task';
 
 export interface BaseAudioTaskOptions extends BaseTaskOptions {}
 
+declare interface WindowWithWebkitAudio extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
 export abstract class BaseAudioTask extends BaseTask {
   protected runningMode: 'AUDIO_STREAM' | 'AUDIO_CLIPS' = 'AUDIO_STREAM';
 
@@ -27,8 +31,10 @@ export abstract class BaseAudioTask extends BaseTask {
   protected mediaStreamSource: MediaStreamAudioSourceNode | undefined;
   protected stream: MediaStream | undefined;
   protected isRecording = false;
+  private isStartingRecording = false;
+  private recordingGeneration = 0;
 
-  public override async initialize() {
+  public override async initialize(): Promise<void> {
     await super.initialize();
 
     this.setupAudioViewToggle();
@@ -36,13 +42,13 @@ export abstract class BaseAudioTask extends BaseTask {
     this.setupRecordButton();
   }
 
-  protected setupAudioViewToggle() {
+  protected setupAudioViewToggle(): void {
     const viewMic = document.getElementById('view-microphone');
     const viewFile = document.getElementById('view-file');
 
     if (!viewMic || !viewFile) return;
 
-    const switchView = (mode: 'MIC' | 'FILE') => {
+    const switchView = (mode: 'MIC' | 'FILE'): void => {
       if (mode === 'MIC') {
         viewMic.classList.add('active');
         viewFile.classList.remove('active');
@@ -70,14 +76,15 @@ export abstract class BaseAudioTask extends BaseTask {
     );
   }
 
-  protected setupAudioUpload() {
-    const audioUpload = document.getElementById('audio-upload') as HTMLInputElement;
-    const dropzone = document.querySelector('.upload-dropzone') as HTMLElement;
+  protected setupAudioUpload(): void {
+    const audioUpload = document.getElementById('audio-upload');
+    const dropzone = document.querySelector<HTMLElement>('.upload-dropzone');
 
     if (dropzone) {
       dropzone.addEventListener('click', (e) => {
-        if ((e.target as HTMLElement).closest('audio') || (e.target as HTMLElement).closest('button')) return;
-        audioUpload?.click();
+        const target = e.target;
+        if (target instanceof HTMLElement && (target.closest('audio') || target.closest('button'))) return;
+        if (audioUpload instanceof HTMLInputElement) audioUpload.click();
       });
 
       dropzone.addEventListener('dragover', (e) => {
@@ -107,27 +114,28 @@ export abstract class BaseAudioTask extends BaseTask {
       });
     }
 
-    if (audioUpload) {
+    if (audioUpload instanceof HTMLInputElement) {
       audioUpload.addEventListener('change', (e) => {
-        const file = (e.target as HTMLInputElement).files?.[0];
+        const input = e.target;
+        const file = input instanceof HTMLInputElement ? input.files?.[0] : undefined;
         if (file) this.handleFileSelect(file);
       });
     }
   }
 
-  protected setupRecordButton() {
-    const recordButton = document.getElementById('recordButton') as HTMLButtonElement;
-    if (recordButton) {
+  protected setupRecordButton(): void {
+    const recordButton = document.getElementById('recordButton');
+    if (recordButton instanceof HTMLButtonElement) {
       recordButton.addEventListener('click', this.toggleRecording.bind(this));
     }
   }
 
-  protected handleFileSelect(file: File) {
-    const player = document.getElementById('audio-player') as HTMLAudioElement;
+  protected handleFileSelect(file: File): void {
+    const player = document.getElementById('audio-player');
     const previewContainer = document.getElementById('audio-preview-container');
-    const dropzoneContent = document.querySelector('.dropzone-content') as HTMLElement;
+    const dropzoneContent = document.querySelector<HTMLElement>('.dropzone-content');
 
-    if (player && previewContainer && dropzoneContent) {
+    if (player instanceof HTMLAudioElement && previewContainer && dropzoneContent) {
       player.src = URL.createObjectURL(file);
       previewContainer.style.display = 'flex';
       previewContainer.style.flexDirection = 'column';
@@ -139,51 +147,101 @@ export abstract class BaseAudioTask extends BaseTask {
     }
   }
 
-  protected async toggleRecording() {
-    const recordButton = document.getElementById('recordButton') as HTMLButtonElement;
-    if (this.isRecording) {
-      this.stopRecording();
-      if (recordButton) {
-        recordButton.innerHTML = '<span class="material-icons">mic</span> Start Recording';
-        recordButton.classList.remove('recording');
-      }
-    } else {
-      await this.startRecording();
-      if (this.isRecording && recordButton) {
-        recordButton.innerHTML = '<span class="material-icons">stop</span> Stop Recording';
-        recordButton.classList.add('recording');
-      }
+  private setRecordButtonState(recording: boolean): void {
+    const recordButton = document.getElementById('recordButton');
+    if (!(recordButton instanceof HTMLButtonElement)) return;
+    recordButton.innerHTML = recording
+      ? '<span class="material-icons">stop</span> Stop Recording'
+      : '<span class="material-icons">mic</span> Start Recording';
+    recordButton.classList.toggle('recording', recording);
+  }
+
+  private releaseLocalCapture(stream: MediaStream | undefined, audioContext: AudioContext | undefined): void {
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+    }
+    if (audioContext && audioContext.state !== 'closed') {
+      void audioContext.close().catch(() => {});
     }
   }
 
-  protected async startRecording() {
+  protected async toggleRecording(): Promise<void> {
+    if (this.isRecording || this.isStartingRecording) {
+      this.stopRecording();
+      this.setRecordButtonState(false);
+    } else {
+      await this.startRecording();
+      this.setRecordButtonState(this.isRecording);
+    }
+  }
+
+  protected async startRecording(): Promise<void> {
+    if (this.isRecording || this.isStartingRecording) return;
+    const generation = ++this.recordingGeneration;
+    this.isStartingRecording = true;
+
+    let localStream: MediaStream | undefined;
+    let localAudioContext: AudioContext | undefined;
     try {
-      this.audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      this.mediaStreamSource = this.audioContext.createMediaStreamSource(this.stream);
+      const AudioCtx = window.AudioContext || (window as WindowWithWebkitAudio).webkitAudioContext;
+      if (!AudioCtx) {
+        throw new Error('Web Audio API is not supported in this browser.');
+      }
+      // Create within the user-gesture turn before awaiting getUserMedia so
+      // Safari/WebKit allows resuming the context once permission resolves.
+      localAudioContext = new AudioCtx({ sampleRate: 16000 });
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (generation !== this.recordingGeneration) {
+        this.releaseLocalCapture(localStream, localAudioContext);
+        return;
+      }
+      if (localAudioContext.state === 'suspended') {
+        await localAudioContext.resume();
+        if (generation !== this.recordingGeneration) {
+          this.releaseLocalCapture(localStream, localAudioContext);
+          return;
+        }
+      }
 
-      this.scriptProcessor = this.audioContext.createScriptProcessor(4096, 1, 1);
-      this.mediaStreamSource.connect(this.scriptProcessor);
+      const source = localAudioContext.createMediaStreamSource(localStream);
+      const scriptProcessor = localAudioContext.createScriptProcessor(4096, 1, 1);
+      source.connect(scriptProcessor);
 
-      const gainNode = this.audioContext.createGain();
+      const gainNode = localAudioContext.createGain();
       gainNode.gain.value = 0;
-      this.scriptProcessor.connect(gainNode);
-      gainNode.connect(this.audioContext.destination);
+      scriptProcessor.connect(gainNode);
+      gainNode.connect(localAudioContext.destination);
 
-      this.scriptProcessor.onaudioprocess = (e) => {
+      const activeContext = localAudioContext;
+      scriptProcessor.onaudioprocess = (e) => {
         const inputData = e.inputBuffer.getChannelData(0);
-        this.processAudioData(inputData, this.audioContext!.sampleRate);
+        this.processAudioData(inputData, activeContext.sampleRate);
       };
 
+      this.audioContext = localAudioContext;
+      this.stream = localStream;
+      this.mediaStreamSource = source;
+      this.scriptProcessor = scriptProcessor;
       this.isRecording = true;
       this.updateStatus('Recording...');
     } catch (err) {
       console.error('Failed to start recording', err);
-      this.updateStatus('Mic Error');
+      this.releaseLocalCapture(localStream, localAudioContext);
+      if (generation === this.recordingGeneration) {
+        this.setRecordButtonState(false);
+        this.updateStatus('Mic Error');
+      }
+    } finally {
+      if (generation === this.recordingGeneration) {
+        this.isStartingRecording = false;
+      }
     }
   }
 
-  protected stopRecording() {
+  protected stopRecording(): void {
+    this.recordingGeneration++;
+    this.isStartingRecording = false;
+
     if (this.scriptProcessor) {
       this.scriptProcessor.disconnect();
       this.scriptProcessor.onaudioprocess = null;
@@ -193,20 +251,16 @@ export abstract class BaseAudioTask extends BaseTask {
       this.mediaStreamSource.disconnect();
       this.mediaStreamSource = undefined;
     }
-    if (this.stream) {
-      this.stream.getTracks().forEach((t) => t.stop());
-      this.stream = undefined;
-    }
-    if (this.audioContext) {
-      this.audioContext.close();
-      this.audioContext = undefined;
-    }
+    this.releaseLocalCapture(this.stream, this.audioContext);
+    this.stream = undefined;
+    this.audioContext = undefined;
     this.isRecording = false;
+    this.setRecordButtonState(false);
     this.updateStatus('Ready');
     this.clearResults();
   }
 
-  public override cleanup() {
+  public override cleanup(): void {
     this.stopRecording();
     super.cleanup();
   }

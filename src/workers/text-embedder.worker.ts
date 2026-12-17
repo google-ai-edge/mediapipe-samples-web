@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { TextEmbedder, TextEmbedderResult } from '@mediapipe/tasks-text';
+import { TextEmbedder, TextEmbedderResult, FilesetResolver } from '@mediapipe/tasks-text';
 import { BaseWorker } from './base-worker';
 
 class TextEmbedderWorker extends BaseWorker<TextEmbedder> {
   protected async initializeTask(): Promise<void> {
-    const text = await this.getTextFileset();
+    const text = await this.createFileset((basePath, isModule) => FilesetResolver.forTextTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await TextEmbedder.createFromOptions(text, {

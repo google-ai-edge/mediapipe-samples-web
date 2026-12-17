@@ -14,14 +14,19 @@
  * limitations under the License.
  */
 
-import { AudioTranscriber, AudioTranscriberResult } from '@mediapipe/tasks-audio';
+import {
+  AudioTranscriber,
+  FilesetResolver,
+  type AudioTranscriberOptions,
+  type AudioTranscriberResult,
+} from '@mediapipe/tasks-audio';
 import { BaseWorker } from './base-worker';
 
 /**
  * Runs the MediaPipe AudioTranscriber task off the main thread.
  *
  * Page -> worker:
- *   INIT          { modelAssetPath | modelFile, delegate, sampleRateHz, enableInterimResults }
+ *   INIT          { modelAssetPath | modelFile, delegate, sampleRateHz, enableInterimResults, modelArchitecture }
  *   STREAM_CHUNK  { sessionId, audioData, final }  feeds 16 kHz mono PCM; `final` flushes the stream
  *
  * Worker -> page:
@@ -29,31 +34,51 @@ import { BaseWorker } from './base-worker';
  *   TRANSCRIPTION_ERROR  { sessionId, error }
  */
 class AudioTranscriberWorker extends BaseWorker<AudioTranscriber> {
-  protected async initializeTask(): Promise<void> {
-    const audioFileset = await this.getAudioFileset();
+  protected override async initializeTask(): Promise<void> {
+    const audioFileset = await this.createFileset((basePath, isModule) =>
+      FilesetResolver.forAudioTasks(basePath, isModule)
+    );
     // Stream the model straight into the Wasm heap (models are ~100-700 MB).
     const { stream, size } = await this.openModelStream();
+    const reader = stream.getReader();
 
-    this.taskInstance = await AudioTranscriber.createFromOptions(audioFileset, {
-      baseOptions: {
-        modelAssetBuffer: stream.getReader(),
-        delegate: this.currentOptions.delegate === 'GPU' ? 'GPU' : 'CPU',
-      },
-      modelAssetSize: size,
-      sampleRateHz: this.currentOptions.sampleRateHz ?? 16000,
-      enableInterimResults: this.currentOptions.enableInterimResults ?? true,
-      modelArchitecture: 'AUTO',
-    });
+    const arch = this.currentOptions.modelArchitecture;
+    const modelArchitecture: AudioTranscriberOptions['modelArchitecture'] =
+      typeof arch === 'number' || arch === 'OMNI' || arch === 'AUTO' ? arch : 'AUTO';
 
-    // Reduces the latency of the first chunk.
-    await this.taskInstance.prewarm();
+    let instance: AudioTranscriber;
+    try {
+      instance = await AudioTranscriber.createFromOptions(audioFileset, {
+        baseOptions: {
+          modelAssetBuffer: reader,
+          delegate: this.currentOptions.delegate === 'GPU' ? 'GPU' : 'CPU',
+        },
+        modelAssetSize: size,
+        sampleRateHz: this.currentOptions.sampleRateHz ?? 16000,
+        enableInterimResults: this.currentOptions.enableInterimResults ?? true,
+        modelArchitecture,
+      });
+    } catch (err) {
+      // Cancel so a tee()'d cache stream does not buffer the unconsumed branch.
+      await reader.cancel().catch(() => {});
+      throw err;
+    }
+
+    try {
+      // Reduces the latency of the first chunk.
+      await instance.prewarm();
+    } catch (err) {
+      instance.close();
+      throw err;
+    }
+    this.taskInstance = instance;
   }
 
-  protected async handleCustomMessage(data: any): Promise<void> {
+  protected override async handleCustomMessage(data: any): Promise<void> {
     if (data.type !== 'STREAM_CHUNK') return;
 
     if (!this.taskInstance) {
-      self.postMessage({ type: 'TRANSCRIPTION_ERROR', error: 'Not initialized' });
+      self.postMessage({ type: 'TRANSCRIPTION_ERROR', sessionId: data.sessionId, error: 'Not initialized' });
       return;
     }
 

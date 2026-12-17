@@ -14,7 +14,14 @@
  * limitations under the License.
  */
 
-import { ImageSegmenter, ImageSegmenterResult, DrawingUtils, MPMask, RGBAColor } from '@mediapipe/tasks-vision';
+import {
+  ImageSegmenter,
+  ImageSegmenterResult,
+  DrawingUtils,
+  MPMask,
+  RGBAColor,
+  FilesetResolver,
+} from '@mediapipe/tasks-vision';
 
 import { BaseWorker } from './base-worker';
 
@@ -108,7 +115,7 @@ class ImageSegmentationWorker extends BaseWorker<ImageSegmenter> {
   private renderCanvas?: OffscreenCanvas;
 
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     if (!this.renderCanvas) {

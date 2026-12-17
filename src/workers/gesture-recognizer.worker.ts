@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-import { GestureRecognizer, GestureRecognizerResult } from '@mediapipe/tasks-vision';
+import { GestureRecognizer, GestureRecognizerResult, FilesetResolver } from '@mediapipe/tasks-vision';
 
 import { BaseWorker } from './base-worker';
 
 class GestureRecognizerWorker extends BaseWorker<GestureRecognizer> {
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await GestureRecognizer.createFromOptions(vision, {

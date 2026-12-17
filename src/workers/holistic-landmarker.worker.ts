@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { HolisticLandmarker, HolisticLandmarkerResult } from '@mediapipe/tasks-vision';
+import { HolisticLandmarker, HolisticLandmarkerResult, FilesetResolver } from '@mediapipe/tasks-vision';
 import { BaseWorker } from './base-worker';
 import { summarizeFloatMask } from './mask-stats';
 
@@ -74,7 +74,7 @@ class HolisticLandmarkerWorker extends BaseWorker<HolisticLandmarker> {
   }
 
   protected async initializeTask(data: any): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
     const mode: 'IMAGE' | 'VIDEO' = data?.runningMode === 'VIDEO' ? 'VIDEO' : 'IMAGE';
     this.activeRunningMode = mode;

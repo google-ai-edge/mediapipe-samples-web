@@ -15,7 +15,7 @@
  */
 
 /// <reference types="vite/client" />
-import { InteractiveSegmenter, DrawingUtils, MPMask, Stroke } from '@mediapipe/tasks-vision';
+import { InteractiveSegmenter, DrawingUtils, MPMask, Stroke, FilesetResolver } from '@mediapipe/tasks-vision';
 import { BaseWorker } from './base-worker';
 
 /** Confidence above which a mask pixel counts as foreground. */
@@ -117,7 +117,7 @@ class InteractiveSegmenterWorker extends BaseWorker<InteractiveSegmenter> {
   private drawingUtils?: DrawingUtils;
 
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
 
     if (!this.renderCanvas) {
       this.renderCanvas = new OffscreenCanvas(1, 1);

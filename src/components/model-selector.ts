@@ -156,7 +156,7 @@ export class ModelSelector {
     this.render();
   }
 
-  public updateOptions(newOptions: ModelOption[]) {
+  public updateOptions(newOptions: ModelOption[]): void {
     this.options = newOptions;
     this.renderOptions();
     this.refreshCacheState();
@@ -168,7 +168,7 @@ export class ModelSelector {
   }
 
   /** Selects a standard model in the dropdown without loading it. */
-  public setSelectedValue(value: string) {
+  public setSelectedValue(value: string): void {
     if (this.options.some((opt) => opt.value === value)) {
       this.modelSelect.value = value;
       this.selectionFixed = true;
@@ -177,7 +177,7 @@ export class ModelSelector {
   }
 
   /** Triggers loading the currently selected standard model (same as clicking "Download and Initialize"). */
-  public loadSelected() {
+  public loadSelected(): void {
     this.modelUpload.value = '';
     this.uploadStatus.innerText = 'No file chosen';
     this.emit({ type: 'standard', value: this.modelSelect.value });
@@ -207,7 +207,7 @@ export class ModelSelector {
    * that needed "Download and Initialize": while an auto-loading model loads, the
    * dropdown stays live so a different model can be picked at any time.
    */
-  public setBusy(busy: boolean) {
+  public setBusy(busy: boolean): void {
     this.busy = busy;
     const selection = this.lastSelection;
     const lock = busy && !(selection?.type === 'standard' && this.isAutoLoad(selection.value));
@@ -233,7 +233,7 @@ export class ModelSelector {
   }
 
   /** Sets the status line under the source (Standard or Upload) that was loaded last. */
-  public setStatus(text: string) {
+  public setStatus(text: string): void {
     const target = this.lastSelection?.type === 'custom' ? this.uploadStatus : this.standardStatus;
     if (!target) return;
     target.textContent = text;
@@ -245,7 +245,7 @@ export class ModelSelector {
    * Tells the selector which standard model is now loaded in memory (`null`
    * for none / an uploaded file), which switches its badge to "Loaded".
    */
-  public setLoaded(value: string | null) {
+  public setLoaded(value: string | null): void {
     this.loadedValue = value;
     this.renderModelMarks();
     // A freshly downloaded model is still being written to the cache by the
@@ -263,7 +263,7 @@ export class ModelSelector {
    * downloads) and otherwise updates the hint under the button (unless the task
    * has set its own status for the selected model).
    */
-  public async refreshCacheState() {
+  public async refreshCacheState(): Promise<void> {
     if (!this.config.resolveUrl) return;
     const resolveUrl = this.config.resolveUrl;
     const generation = ++this.cacheCheckGeneration;
@@ -316,7 +316,7 @@ export class ModelSelector {
     this.renderCacheState(resolveUrl(value), cached.has(value));
   }
 
-  public showProgress(loaded: number, total: number) {
+  public showProgress(loaded: number, total: number): void {
     this.progressWrap.style.display = 'block';
     if (total > 0) {
       const percent = Math.min(100, Math.round((loaded / total) * 100));
@@ -330,7 +330,7 @@ export class ModelSelector {
     }
   }
 
-  public hideProgress() {
+  public hideProgress(): void {
     this.progressWrap.style.display = 'none';
     this.progressBar.style.width = '0%';
   }
@@ -571,7 +571,14 @@ export class ModelSelector {
                 stopEvent(e);
                 delBtn.style.pointerEvents = 'none';
                 delBtn.style.opacity = '0.5';
-                await this.deleteCachedModel(option.value);
+                try {
+                  await this.deleteCachedModel(option.value);
+                } catch (err) {
+                  console.error('Failed to delete cached model:', err);
+                } finally {
+                  delBtn.style.pointerEvents = '';
+                  delBtn.style.opacity = '';
+                }
               });
               actions.appendChild(delBtn);
             }
@@ -596,12 +603,13 @@ export class ModelSelector {
     if (!state) return;
 
     // The badge is now exclusively for the 'loaded' (Active) state.
-    const iconEl = this.badge.querySelector('.model-badge-icon') as HTMLElement;
+    const iconEl = this.badge.querySelector<HTMLElement>('.model-badge-icon');
     if (state === 'loaded') {
-      iconEl.style.display = 'inline-block';
+      if (iconEl) iconEl.style.display = 'inline-block';
       // Models are deleted from the option list, not from the badge.
       this.deleteBtn.style.display = 'none';
-      this.badge.querySelector('.model-badge-text')!.textContent = 'Active';
+      const badgeText = this.badge.querySelector<HTMLElement>('.model-badge-text');
+      if (badgeText) badgeText.textContent = 'Active';
       this.badge.dataset.state = state;
       this.badge.title = 'This model is active and ready to use';
     }

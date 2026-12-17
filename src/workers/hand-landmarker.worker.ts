@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-import { HandLandmarker, HandLandmarkerResult } from '@mediapipe/tasks-vision';
+import { HandLandmarker, HandLandmarkerResult, FilesetResolver } from '@mediapipe/tasks-vision';
 
 import { BaseWorker } from './base-worker';
 
 class HandLandmarkerWorker extends BaseWorker<HandLandmarker> {
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await HandLandmarker.createFromOptions(vision, {

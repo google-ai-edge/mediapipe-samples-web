@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { LanguageDetector } from '@mediapipe/tasks-text';
+import { LanguageDetector, FilesetResolver } from '@mediapipe/tasks-text';
 import { BaseWorker } from './base-worker';
 
 class LanguageDetectorWorker extends BaseWorker<LanguageDetector> {
   protected async initializeTask(): Promise<void> {
-    const text = await this.getTextFileset();
+    const text = await this.createFileset((basePath, isModule) => FilesetResolver.forTextTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await LanguageDetector.createFromOptions(text, {
