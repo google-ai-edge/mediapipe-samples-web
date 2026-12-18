@@ -189,6 +189,20 @@ export const TASK_BANNER_LINKS: Record<string, TaskBannerLinks> = {
     stackblitzUrl:
       'https://stackblitz.com/github/google-ai-edge/mediapipe-samples-web?file=src%2Ftasks%2Fimage-embedder.ts',
   },
+  '/vision/mask_tracker': {
+    label: 'Mask Tracker',
+    docsUrl: 'https://developers.google.com/edge/mediapipe/solutions/vision/mask_tracker/web_js',
+    sampleCodeUrl: 'https://github.com/google-ai-edge/mediapipe-samples-web/blob/main/src/tasks/mask-tracker.ts',
+    samples: {
+      web: 'https://github.com/google-ai-edge/mediapipe-samples-web/blob/main/src/tasks/mask-tracker.ts',
+      android: 'https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/mask_tracker/android',
+      ios: 'https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/mask_tracker/ios',
+      python:
+        'https://colab.research.google.com/github/google-ai-edge/mediapipe-samples/blob/main/examples/mask_tracker/python/mask_tracker.ipynb',
+    },
+    stackblitzUrl:
+      'https://stackblitz.com/github/google-ai-edge/mediapipe-samples-web?file=src%2Ftasks%2Fmask-tracker.ts',
+  },
   '/audio/audio_classifier': {
     label: 'Audio Classifier',
     docsUrl: 'https://developers.google.com/edge/mediapipe/solutions/audio/audio_classifier/web_js',

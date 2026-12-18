@@ -62,6 +62,7 @@ export function renderSidebar(container: HTMLElement) {
         <li><a href="#/vision/image_embedder" class="nav-button nav-vision" data-task="image-embedder">Image Embedder</a></li>
         <li><a href="#/vision/image_segmenter" class="nav-button nav-vision" data-task="image-segmenter">Image Segmenter</a></li>
         <li><a href="#/vision/interactive_segmenter" class="nav-button nav-vision" data-task="interactive-segmenter">Interactive Segmenter</a></li>
+        <li><a href="#/vision/mask_tracker" class="nav-button nav-vision" data-task="mask-tracker">Mask Tracker</a></li>
         <li><a href="#/vision/object_detector" class="nav-button nav-vision" data-task="object-detector">Object Detector</a></li>
         <li><a href="#/vision/pose_landmarker" class="nav-button nav-vision" data-task="pose-landmarker">Pose Landmarker</a></li>
       </ul>

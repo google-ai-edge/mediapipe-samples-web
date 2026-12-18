@@ -18,6 +18,7 @@ Play with the demos here: https://google-ai-edge.github.io/mediapipe-samples-web
 - **Image Embedding**: Compare image similarity using vector embeddings.
 - **Image Segmentation**: Pixel-perfect masking of objects.
 - **Interactive Segmentation**: Click to segment specific objects of interest.
+- **Mask Tracker**: Segment and track objects across video frames.
 - **Object Detection**: Detect multiple objects with bounding boxes.
 - **Pose Landmarker**: Full-body pose tracking with segmentation support.
 

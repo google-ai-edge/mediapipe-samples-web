@@ -17,6 +17,7 @@
 import './app_clean.css';
 import { setupObjectDetector, cleanupObjectDetector } from './tasks/object-detector';
 import { setupImageSegmenter, cleanupImageSegmenter } from './tasks/image-segmenter';
+import { setupMaskTracker, cleanupMaskTracker } from './tasks/mask-tracker';
 import { setupAudioClassifier, cleanupAudioClassifier } from './tasks/audio-classifier';
 import { setupAudioTranscriber, cleanupAudioTranscriber } from './tasks/audio-transcriber';
 import { setupTextToSpeech, cleanupTextToSpeech } from './tasks/text-to-speech';
@@ -144,6 +145,7 @@ const routes = {
     label: 'Image Segmenter',
   },
   '/vision/image_embedder': { setup: setupImageEmbedder, cleanup: cleanupImageEmbedder, label: 'Image Embedder' },
+  '/vision/mask_tracker': { setup: setupMaskTracker, cleanup: cleanupMaskTracker, label: 'Mask Tracker' },
   '/audio/audio_classifier': {
     setup: setupAudioClassifier,
     cleanup: cleanupAudioClassifier,
