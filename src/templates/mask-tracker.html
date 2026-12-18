@@ -1,0 +1,422 @@
+<div class="task-container">
+  <div class="controls-panel">
+    <div class="section-title">Model Selection</div>
+    <div id="model-selector-container"></div>
+
+    <div class="divider" style="margin: 12px 0"></div>
+
+    <!-- Tracked Objects moved right to the top so "+ Add Object" & active refinement state are always above the fold -->
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px">
+      <div class="section-title" style="margin: 0">Tracked Objects</div>
+      <button
+        id="new-object-btn"
+        type="button"
+        title="Start selecting a new object on next click"
+        style="
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          border: 1.5px solid #007f8b;
+          background: #007f8b;
+          color: #ffffff;
+          border-radius: 999px;
+          padding: 4px 10px;
+          font-size: 0.76rem;
+          font-weight: 600;
+          cursor: pointer;
+        "
+      >
+        + Add Object
+      </button>
+    </div>
+
+    <div
+      id="tracked-objects-list"
+      style="
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 8px;
+        font-size: 0.82rem;
+        color: var(--text-secondary);
+      "
+    >
+      <span>No objects selected yet. Click the video to track Object #1.</span>
+    </div>
+
+    <div style="display: flex; gap: 6px; margin-bottom: 2px">
+      <button
+        id="track-cat-preset-btn"
+        class="action-button"
+        style="
+          flex: 1.5;
+          padding: 8px 10px;
+          font-size: 0.8rem;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 5px;
+        "
+      >
+        <span class="material-icons" style="font-size: 16px">pets</span> Track Cat &amp; Yarn
+      </button>
+      <button
+        id="reset-tracker-btn"
+        class="action-button secondary"
+        style="
+          flex: 1;
+          padding: 8px 10px;
+          font-size: 0.8rem;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 4px;
+        "
+      >
+        <span class="material-icons" style="font-size: 16px">refresh</span> Reset
+      </button>
+    </div>
+
+    <div class="divider" style="margin: 12px 0"></div>
+
+    <div class="section-title">Prompt</div>
+    <div class="control-group">
+      <div class="select-wrapper">
+        <select id="prompt-mode-select">
+          <option value="point" selected>Point (Positive / Negative)</option>
+          <option value="box">Bounding Box (Drag)</option>
+          <option value="stroke">Stroke (Draw)</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Positive / Negative point polarity selector (shown in Point mode) -->
+    <div id="point-polarity-group" class="control-group" style="margin-top: 8px">
+      <div
+        class="control-label"
+        style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px"
+      >
+        <span style="font-size: 0.8rem">Click Action</span>
+        <span id="point-budget-badge" style="font-size: 0.76rem; font-weight: 600; color: #007f8b">0 / 8 pts</span>
+      </div>
+      <div style="display: flex; gap: 6px">
+        <button
+          id="point-positive-btn"
+          type="button"
+          style="
+            flex: 1;
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 2px solid #16a34a;
+            background: #dcfce7;
+            color: #166534;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+          "
+        >
+          + Positive
+        </button>
+        <button
+          id="point-negative-btn"
+          type="button"
+          style="
+            flex: 1;
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #475569;
+            font-size: 0.78rem;
+            font-weight: 600;
+            cursor: pointer;
+          "
+        >
+          − Negative
+        </button>
+      </div>
+      <div id="point-limit-hint" style="margin-top: 5px; font-size: 0.72rem; line-height: 1.35; color: #64748b">
+        Max <strong>8 points</strong>/object (box = 2 pts). Right-click adds −. Click <strong>+ Add Object</strong> for
+        a new target.
+      </div>
+    </div>
+
+    <div class="divider" style="margin: 12px 0"></div>
+
+    <!-- Compact single-row display settings (GPU WebGPU only — CPU selector removed) -->
+    <div style="display: flex; align-items: center; gap: 10px">
+      <div class="select-wrapper" style="flex: 1">
+        <select id="mask-type-select" aria-label="Mask Type">
+          <option value="OBJECT_MASKS" selected>Object Masks</option>
+          <option value="CATEGORY_MASK">Category Mask</option>
+          <option value="NONE">Boxes Only</option>
+        </select>
+      </div>
+      <label
+        for="roi-tracking-toggle"
+        style="
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 0.82rem;
+          color: var(--text-main);
+          cursor: pointer;
+          white-space: nowrap;
+        "
+      >
+        <input
+          type="checkbox"
+          id="roi-tracking-toggle"
+          checked
+          style="width: 16px; height: 16px; cursor: pointer; margin: 0"
+        />
+        ROI
+      </label>
+    </div>
+
+    <div class="divider" style="margin: 12px 0"></div>
+
+    <div class="status-group">
+      <div id="status-message" class="status-message">Initializing...</div>
+      <div id="inference-time" class="inference-time">Inference Time: 0ms</div>
+    </div>
+  </div>
+
+  <div class="output-panel">
+    <div class="output-header">
+      <h2>Mask Tracker</h2>
+      <div id="view-mode-toggle"></div>
+    </div>
+
+    <div class="viewport">
+      <!-- Sample / Uploaded Video View -->
+      <div id="view-video" class="view-content active" style="width: 100%">
+        <div
+          class="cam-container"
+          style="
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+          "
+        >
+          <div
+            id="sample-video-wrapper"
+            style="
+              position: relative;
+              width: 100%;
+              max-width: 880px;
+              aspect-ratio: 16/9;
+              background: #0f172a;
+              border-radius: 12px;
+              overflow: hidden;
+              box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+            "
+          >
+            <video
+              id="sample-video"
+              src="cat.mp4"
+              muted
+              playsinline
+              preload="auto"
+              crossorigin="anonymous"
+              style="
+                position: absolute;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+                display: block;
+                transform: none;
+                border-radius: 0;
+              "
+            ></video>
+            <canvas
+              id="video-overlay"
+              style="
+                position: absolute;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+                transform: none;
+                pointer-events: auto;
+                cursor: crosshair;
+                touch-action: none;
+              "
+            ></canvas>
+          </div>
+
+          <!-- Video Scrubber + Multi-Object Tracking Timeline -->
+          <div
+            id="video-timeline-panel"
+            style="
+              width: 100%;
+              max-width: 880px;
+              background: #f8fafc;
+              border: 1px solid #e2e8f0;
+              border-radius: 10px;
+              padding: 10px 14px;
+              box-sizing: border-box;
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+            "
+          >
+            <div style="display: flex; align-items: center; gap: 10px">
+              <span
+                id="video-time-current"
+                style="
+                  font-size: 0.78rem;
+                  font-variant-numeric: tabular-nums;
+                  font-weight: 600;
+                  color: #334155;
+                  min-width: 42px;
+                "
+                >00:00</span
+              >
+              <input
+                id="video-scrubber"
+                type="range"
+                min="0"
+                max="8"
+                step="0.02"
+                value="0"
+                aria-label="Seek video frame"
+                style="flex: 1; accent-color: #007f8b; cursor: pointer; height: 6px; margin: 0"
+              />
+              <span
+                id="video-time-duration"
+                style="
+                  font-size: 0.78rem;
+                  font-variant-numeric: tabular-nums;
+                  color: #64748b;
+                  min-width: 42px;
+                  text-align: right;
+                "
+                >00:08</span
+              >
+            </div>
+
+            <!-- Per-object presence & tracking progress bars -->
+            <div id="object-timeline-tracks" style="display: flex; flex-direction: column; gap: 6px">
+              <div style="font-size: 0.75rem; color: #64748b; text-align: center; padding: 2px 0">
+                Scrub to any frame and click an object to start tracking — per-object timelines appear here.
+              </div>
+            </div>
+          </div>
+
+          <div class="webcam-controls" style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: center">
+            <button id="play-pause-btn" class="action-button">
+              <span class="material-icons">play_arrow</span> Play
+            </button>
+            <button id="restart-video-btn" class="action-button secondary">
+              <span class="material-icons">replay</span> Restart
+            </button>
+            <button id="upload-video-btn" class="action-button secondary">
+              <span class="material-icons">video_file</span> Upload Video
+            </button>
+            <input type="file" id="video-upload-input" accept="video/*" style="display: none" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Webcam View -->
+      <div id="view-webcam" class="view-content" style="width: 100%">
+        <div
+          class="cam-container"
+          style="
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+          "
+        >
+          <div
+            id="webcam-video-wrapper"
+            style="
+              position: relative;
+              width: 100%;
+              max-width: 880px;
+              aspect-ratio: 4/3;
+              background: #0f172a;
+              border-radius: 12px;
+              overflow: hidden;
+              box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+            "
+          >
+            <div
+              class="vt-webcam-placeholder"
+              id="webcam-placeholder"
+              style="
+                position: absolute;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                box-sizing: border-box;
+                border: 2px dashed #94a3b8;
+                border-radius: 12px;
+                background-color: #f1f5f9;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                text-align: center;
+                z-index: 5;
+                pointer-events: none;
+              "
+            >
+              <span class="material-icons" style="font-size: 48px; color: #64748b; margin-bottom: 8px"
+                >videocam_off</span
+              >
+              <p style="color: #64748b; font-weight: 500; margin: 0">Webcam Disabled</p>
+            </div>
+            <video
+              id="webcam"
+              autoplay
+              playsinline
+              muted
+              style="
+                position: absolute;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+                display: block;
+                transform: scaleX(-1);
+                border-radius: 0;
+              "
+            ></video>
+            <canvas
+              id="webcam-overlay"
+              style="
+                position: absolute;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+                object-fit: contain;
+                transform: none;
+                pointer-events: auto;
+                cursor: crosshair;
+                touch-action: none;
+                z-index: 4;
+              "
+            ></canvas>
+          </div>
+          <div
+            class="webcam-controls"
+            style="width: 100%; display: flex; gap: 10px; justify-content: center; align-items: center"
+          >
+            <button id="webcamButton" class="action-button">
+              <span class="material-icons">videocam</span> Enable Webcam
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
