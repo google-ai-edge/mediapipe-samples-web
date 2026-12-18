@@ -23,7 +23,7 @@
  * interactive positive/negative reference examples per rule.
  */
 
-import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { ImageSegmenter } from '@mediapipe/tasks-vision';
 import template from '../templates/decision-maker-vision.html?raw';
 import { DECISION_MODELS, decisionRuntime } from '../components/decision-runtime';
 import { publishTestResult } from '../components/test-hooks';
@@ -1368,19 +1368,12 @@ export class DecisionVisionPlayground {
     }
   }
 
-  private getVisionWasmPath(): string {
-    const baseUrl = import.meta.env.BASE_URL || '/';
-    const formattedBasePath = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-    return new URL(`${formattedBasePath}wasm`, window.location.origin).href.replace(/\/$/, '');
-  }
-
   private async ensureImageSegmenter(): Promise<ImageSegmenter | null> {
     if (this.imageSegmenter) return this.imageSegmenter;
     if (this.imageSegmenterPromise) return this.imageSegmenterPromise;
 
     this.imageSegmenterPromise = (async () => {
       try {
-        const vision = await FilesetResolver.forVisionTasks(this.getVisionWasmPath());
         let modelBytes: ArrayBuffer;
         try {
           modelBytes = await fetchModelBytes(SELFIE_MULTICLASS_MODEL_URL);
@@ -1391,7 +1384,7 @@ export class DecisionVisionPlayground {
         }
 
         const createWithDelegate = async (delegate: 'GPU' | 'CPU') =>
-          ImageSegmenter.createFromOptions(vision, {
+          ImageSegmenter.createFromOptions({
             baseOptions: {
               modelAssetBuffer: new Uint8Array(modelBytes.slice(0)),
               delegate,

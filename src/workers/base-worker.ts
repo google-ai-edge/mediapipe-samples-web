@@ -16,41 +16,28 @@
 
 import { openModelStream, trackProgress, type ModelStream } from '../components/model-cache';
 
-const SAFE_JS_MODULE_PATH_RE = /\.m?js(?:[?#]|$)/i;
-
 export abstract class BaseWorker<T> {
   protected taskInstance: T | undefined;
   protected isInitializing = false;
   protected currentOptions: any = {};
-  protected basePath = '/';
   protected isProcessing = false;
   private messageQueue: MessageEvent[] = [];
 
-  protected static resolveSameOriginJsPath(basePath: string, fileName: string): string {
-    const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
-    const url = new URL(`${normalizedBase}${fileName}`, self.location.origin);
-    if (url.origin !== self.location.origin || !SAFE_JS_MODULE_PATH_RE.test(url.pathname)) {
-      throw new Error(`Invalid module path: ${url.href}`);
-    }
-    return url.href;
-  }
-
-  protected static async loadWasmModule(basePath: string, fileName: string): Promise<any> {
-    const url = BaseWorker.resolveSameOriginJsPath(basePath, fileName);
-
-    const module = await import(/* @vite-ignore */ url);
-    const ModuleFactory = module.default;
-
-    const wasmModule = await ModuleFactory({
-      print: (text: string) => console.log('[MediaPipe Debug]:', text),
-      printErr: (text: string) => console.error('[MediaPipe Error]:', text),
-      custom_dbg: (text: string) => console.log('[MediaPipe Debug]:', text),
-    });
-
-    return wasmModule;
-  }
-
   constructor() {
+    // MediaPipe's Wasm loader falls back to `self.import(url)` in ES module
+    // workers and clears `self.ModuleFactory` after each init. Subsequent
+    // `import(sameUrl)` calls return the cached module without re-evaluating
+    // its top-level `globalThis.ModuleFactory = ModuleFactory` assignment, so
+    // restore it from the module's default export instead of cache-busting.
+    if (typeof (self as any).import !== 'function') {
+      (self as any).import = async (url: string) => {
+        const mod = await import(/* @vite-ignore */ url);
+        if (mod?.default && !(self as any).ModuleFactory) {
+          (self as any).ModuleFactory = mod.default;
+        }
+        return mod;
+      };
+    }
     self.onmessage = (event: MessageEvent) => this.enqueueMessage(event);
   }
 
@@ -77,8 +64,7 @@ export abstract class BaseWorker<T> {
 
     try {
       if (type === 'INIT') {
-        const { modelAssetPath, delegate, baseUrl, modelName, ...rest } = event.data;
-        this.basePath = baseUrl || '/';
+        const { modelAssetPath, delegate, baseUrl: _baseUrl, modelName, ...rest } = event.data;
         this.currentOptions = { modelAssetPath, delegate, modelName, ...rest };
 
         await this.initializeBase(event.data);
@@ -232,18 +218,11 @@ export abstract class BaseWorker<T> {
     return new Response(stream).arrayBuffer();
   }
 
-  protected getWasmPath(): string {
-    const formattedBasePath = this.basePath.endsWith('/') ? this.basePath : `${this.basePath}/`;
-    return new URL(`${formattedBasePath}wasm`, self.location.origin).href.replace(/\/$/, '');
-  }
-
-  /** Resolves the task's Wasm fileset using its package-specific `FilesetResolver`. */
+  /** Resolves the task's Wasm fileset from MediaPipe's versioned CDN. */
   protected async createFileset<F extends { wasmLoaderPath: string }>(
-    resolver: (basePath: string, isModule?: boolean) => Promise<F>
+    resolver: (basePath?: string, isModule?: boolean) => Promise<F>
   ): Promise<F> {
-    const fileset = await resolver(this.getWasmPath(), true);
-    fileset.wasmLoaderPath = `${fileset.wasmLoaderPath}?cb=${Date.now()}`; // Force reload
-    return fileset;
+    return resolver(undefined, true);
   }
 
   protected updateOptions(_?: any): Promise<void> {
