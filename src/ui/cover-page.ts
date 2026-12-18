@@ -200,6 +200,13 @@ export function setupCoverPage(container: HTMLElement) {
                 <p>Select and segment objects interactively.</p>
               </div>
             </a>
+            <a href="#/vision/mask_tracker" class="cover-card">
+              <span class="material-icons card-icon">track_changes</span>
+              <div class="card-content">
+                <h3>Mask Tracker</h3>
+                <p>Segment and track objects across video frames.</p>
+              </div>
+            </a>
             <a href="#/vision/object_detector" class="cover-card">
               <span class="material-icons card-icon">crop_free</span>
               <div class="card-content">

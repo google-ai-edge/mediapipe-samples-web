@@ -31,6 +31,7 @@ export function renderMobileNav(container: HTMLElement) {
         <option value="#/vision/interactive_segmenter">Interactive Segmenter</option>
         <option value="#/vision/image_segmenter">Image Segmentation</option>
         <option value="#/vision/object_detector">Object Detection</option>
+        <option value="#/vision/mask_tracker">Mask Tracker</option>
         <option value="#/audio/audio_classifier">Audio Classifier</option>
         <option value="#/audio/audio_transcriber">Audio Transcriber</option>
         <option value="#/audio/text_to_speech">Text to Speech</option>
