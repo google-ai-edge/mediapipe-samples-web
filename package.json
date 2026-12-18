@@ -17,23 +17,23 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "@mediapipe/tasks-audio": "^1.4.0",
-    "@mediapipe/tasks-decision": "^1.4.0",
-    "@mediapipe/tasks-retrieval": "^1.4.0",
-    "@mediapipe/tasks-text": "^1.4.0",
-    "@mediapipe/tasks-vision": "^1.4.0",
+    "@mediapipe/tasks-audio": "^1.5.0",
+    "@mediapipe/tasks-decision": "^1.5.0",
+    "@mediapipe/tasks-retrieval": "^1.5.0",
+    "@mediapipe/tasks-text": "^1.5.0",
+    "@mediapipe/tasks-vision": "^1.5.0",
     "mediapipe-od-ts": "link:"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "esbuild": "^0.28.2",
     "eslint-plugin-html": "^8.2.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.0",
     "prettier": "^3.10.3",
-    "typescript": "^7.0.2",
-    "vite": "^8.4.3"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   },
   "lint-staged": {
     "src/**/*.{ts,html,css}": "prettier --write"
