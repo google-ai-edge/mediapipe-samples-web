@@ -62,10 +62,9 @@ class DecisionMakerWorker extends BaseWorker<DecisionMaker> {
   private isEmbeddingGemma = false;
 
   protected async initializeTask(): Promise<void> {
-    const fileset = await FilesetResolver.forDecisionTasks(this.getWasmPath(), true);
-    const cb = Date.now();
-    fileset.wasmLoaderPath = `${fileset.wasmLoaderPath}?cb=${cb}`;
-    fileset.wasmBinaryPath = `${fileset.wasmBinaryPath}?cb=${cb}`;
+    const fileset = await this.createFileset((basePath, isModule) =>
+      FilesetResolver.forDecisionTasks(basePath, isModule)
+    );
 
     const file: File | undefined = this.currentOptions.modelFile;
     const url: string = this.currentOptions.modelAssetPath ?? '';

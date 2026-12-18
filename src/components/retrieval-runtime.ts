@@ -81,13 +81,6 @@ export function retrievalModelDownloadUrl(url: string): string {
   return matched ? hostedModelDownloadUrl(matched) : resolveModelDownloadUrl(url);
 }
 
-/**
- * WASM binaries location.
- * Local: './wasm' (populated by copy-wasm.js to public/wasm/).
- * TODO(gkarpiak): Post-release CDN: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-retrieval@1.1.0/wasm'
- */
-export const RETRIEVAL_WASM_PATH = './wasm';
-
 /** Base path for sample images located in public/images/ */
 export const SAMPLE_IMAGES_PATH = './images';
 
@@ -95,7 +88,6 @@ export const SAMPLE_IMAGES_PATH = './images';
 export type RetrievalModelSource = { type: 'url'; url: string } | { type: 'file'; file: File };
 
 class RetrievalRuntimeManager {
-  public wasmFileset: any = null;
   public embedder: any = null;
   public activeModelLabel: string | null = null;
   public activeL2Normalize = true;
@@ -124,12 +116,6 @@ class RetrievalRuntimeManager {
     return bytes;
   }
 
-  async resolveWasmFileset(): Promise<any> {
-    if (this.wasmFileset) return this.wasmFileset;
-    this.wasmFileset = await (FilesetResolver as any).forRetrievalTasks(RETRIEVAL_WASM_PATH);
-    return this.wasmFileset;
-  }
-
   isReady(): boolean {
     return this.embedder !== null && !this.isInitializing;
   }
@@ -150,12 +136,11 @@ class RetrievalRuntimeManager {
     this.isInitializing = true;
 
     try {
-      const wasmFileset = await this.resolveWasmFileset();
       this.closeEmbedder();
 
       const reader = trackProgress(file.stream(), file.size, onProgress).getReader();
 
-      this.embedder = await UniversalEmbedder.createFromOptions(wasmFileset, {
+      this.embedder = await UniversalEmbedder.createFromOptions({
         baseOptions: {
           modelAssetBuffer: reader,
         },
@@ -181,8 +166,6 @@ class RetrievalRuntimeManager {
     this.isInitializing = true;
 
     try {
-      const wasmFileset = await this.resolveWasmFileset();
-
       // Served from the shared model cache after the first download, so the
       // same file is reused by the Universal Embedder, Semantic Retriever and
       // Decision Maker demos (and across page reloads).
@@ -190,7 +173,7 @@ class RetrievalRuntimeManager {
       if (onCached) cached.then((ok) => ok && onCached());
       this.closeEmbedder();
 
-      this.embedder = await UniversalEmbedder.createFromOptions(wasmFileset, {
+      this.embedder = await UniversalEmbedder.createFromOptions({
         baseOptions: {
           modelAssetBuffer: stream.getReader(),
         },
@@ -233,12 +216,11 @@ class RetrievalRuntimeManager {
     if (!this.embedder) {
       throw new Error('UniversalEmbedder is not initialized yet.');
     }
-    const wasmFileset = await this.resolveWasmFileset();
     let textChunker;
     if (this.embedder.wasmModule && typeof DefaultTextChunker.createFromModule === 'function') {
       textChunker = DefaultTextChunker.createFromModule(this.embedder.wasmModule, chunkSize, chunkOverlap);
     } else {
-      textChunker = await DefaultTextChunker.create(wasmFileset, chunkSize, chunkOverlap);
+      textChunker = await DefaultTextChunker.create(await FilesetResolver.forRetrievalTasks(), chunkSize, chunkOverlap);
     }
 
     const vectorStore = new MemoryVectorStore();

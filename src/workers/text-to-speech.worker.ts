@@ -84,9 +84,6 @@ class TextToSpeechWorker extends BaseWorker<TextToSpeech> {
     const audioFileset = await this.createFileset((basePath, isModule) =>
       FilesetResolver.forAudioTasks(basePath, isModule)
     );
-    if (audioFileset.wasmBinaryPath && !String(audioFileset.wasmBinaryPath).includes('?')) {
-      audioFileset.wasmBinaryPath = `${audioFileset.wasmBinaryPath}?cb=${Date.now()}` as any;
-    }
     // Stream the (large) model straight into the Wasm virtual filesystem.
     const { stream, size } = await this.openModelStream();
 
