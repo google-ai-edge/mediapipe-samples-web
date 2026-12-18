@@ -35,33 +35,24 @@ const DEFAULT_CATEGORY_COLORS: MaskTrackerMaskColor[] = [
 
 class MaskTrackerWorker extends BaseWorker<MaskTracker> {
   private supportsStrokesFlag = false;
-  private messageQueue: Promise<void> = Promise.resolve();
   private currentSessionId = 0;
   private cachedModelKey: string | null = null;
   private cachedModelBytes: Uint8Array | null = null;
   private cachedWasmSourceUrl: string | null = null;
   private cachedWasmBlobUrl: string | null = null;
 
-  // Override BaseWorker.handleMessage with a strict FIFO promise chain so RESET -> ADD_OBJECT -> TRACK_FRAME
-  // can never execute out of order when messages arrive while a previous frame is still running.
+  // BaseWorker serializes messages strictly FIFO via its own queue; drop any
+  // stale TRACK_FRAME queued from before a newer RESET session.
   protected override async handleMessage(event: MessageEvent): Promise<void> {
     const data = event.data;
     if (data?.type === 'RESET' && typeof data.sessionId === 'number') {
       this.currentSessionId = data.sessionId;
     }
-
-    this.messageQueue = this.messageQueue.then(async () => {
-      if (
-        data?.type === 'TRACK_FRAME' &&
-        typeof data.sessionId === 'number' &&
-        data.sessionId < this.currentSessionId
-      ) {
-        data.bitmap?.close?.();
-        return;
-      }
-      await super.handleMessage(event);
-    });
-    await this.messageQueue;
+    if (data?.type === 'TRACK_FRAME' && typeof data.sessionId === 'number' && data.sessionId < this.currentSessionId) {
+      data.bitmap?.close?.();
+      return;
+    }
+    await super.handleMessage(event);
   }
 
   private async resolveMaskTrackerFileset(): Promise<{ wasmLoaderPath: string; wasmBinaryPath: string }> {
