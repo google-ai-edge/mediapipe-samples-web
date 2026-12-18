@@ -62,6 +62,8 @@ class UniversalEmbedderTask {
   private customImageB: CustomImageSlot | null = null;
   private isComparing = false;
   private pendingCompare = false;
+  /** True while the model is re-created after an l2Normalize change. */
+  private isReinitializing = false;
   private timer = new InferenceTimer({
     mode: 'dual',
     labelA: 'A',
@@ -344,20 +346,30 @@ class UniversalEmbedderTask {
     this.l2Select.addEventListener('change', async () => {
       const l2 = this.l2Select.value === 'true';
       if (retrievalRuntime.activeSource) {
+        // Keep "Compute Similarity" disabled until the new model is ready; a
+        // comparison requested meanwhile runs once it is.
+        this.isReinitializing = true;
         this.setStatus('busy', `Re-initializing model (l2Normalize=${l2})...`);
         this.modelSelector?.setBusy(true);
         this.updateControlsState();
+        let ok = false;
         try {
           // Standard models are re-read from the local model cache, so this is quick.
           await retrievalRuntime.reinitialize(l2, (loaded, total) => this.modelSelector?.showProgress(loaded, total));
           this.setStatus('ready', 'Ready · Click "Compute Similarity"');
           this.invalidateResult();
+          ok = true;
         } catch (err: any) {
           this.setStatus('error', err?.message || String(err));
+        } finally {
+          this.isReinitializing = false;
         }
         this.modelSelector?.hideProgress();
         this.modelSelector?.setBusy(false);
         this.updateControlsState();
+        const runPending = ok && this.pendingCompare;
+        this.pendingCompare = false;
+        if (runPending) this.compareEmbeddings();
       }
     });
   }
@@ -388,7 +400,7 @@ class UniversalEmbedderTask {
   }
 
   private updateControlsState() {
-    const ready = retrievalRuntime.isReady() && !this.isComparing;
+    const ready = retrievalRuntime.isReady() && !this.isComparing && !this.isReinitializing;
     this.embedBtn.disabled = !ready;
     this.embedBtnLabel.textContent = this.isComparing ? 'Computing…' : 'Compute Similarity';
   }
@@ -435,6 +447,10 @@ class UniversalEmbedderTask {
   }
 
   private async compareEmbeddings() {
+    if (this.isReinitializing) {
+      this.pendingCompare = true;
+      return;
+    }
     if (!retrievalRuntime.isReady()) return;
     if (this.isComparing) {
       this.pendingCompare = true;
