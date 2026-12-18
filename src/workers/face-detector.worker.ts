@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-import { FaceDetector, Detection } from '@mediapipe/tasks-vision';
+import { FaceDetector, Detection, FilesetResolver } from '@mediapipe/tasks-vision';
 
 import { BaseWorker } from './base-worker';
 
 class FaceDetectorWorker extends BaseWorker<FaceDetector> {
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await FaceDetector.createFromOptions(vision, {

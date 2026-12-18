@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { TextToSpeech, TextToSpeechStream, VoiceInfo } from '@mediapipe/tasks-audio';
+import { TextToSpeech, TextToSpeechStream, VoiceInfo, FilesetResolver } from '@mediapipe/tasks-audio';
 import { BaseWorker } from './base-worker';
 import { installLitertLmFileNameWorkaround, litertLmFileNameFor } from './litertlm-file-name-workaround';
 
@@ -81,7 +81,9 @@ class TextToSpeechWorker extends BaseWorker<TextToSpeech> {
   }
 
   protected async initializeTask(): Promise<void> {
-    const audioFileset = await this.getAudioFileset();
+    const audioFileset = await this.createFileset((basePath, isModule) =>
+      FilesetResolver.forAudioTasks(basePath, isModule)
+    );
     if (audioFileset.wasmBinaryPath && !String(audioFileset.wasmBinaryPath).includes('?')) {
       audioFileset.wasmBinaryPath = `${audioFileset.wasmBinaryPath}?cb=${Date.now()}` as any;
     }

@@ -55,7 +55,7 @@ export abstract class BaseTask {
     }
   }
 
-  public async initialize() {
+  public async initialize(): Promise<void> {
     this.container.innerHTML = this.options.template;
 
     this.initWorker();
@@ -74,7 +74,7 @@ export abstract class BaseTask {
     await this.initializeTask();
   }
 
-  protected initWorker() {
+  protected initWorker(): void {
     if (!this.worker) {
       this.worker = this.options.workerFactory();
     }
@@ -100,7 +100,7 @@ export abstract class BaseTask {
 
   protected hadDelegateFallback = false;
 
-  protected handleWorkerMessage(event: MessageEvent) {
+  protected handleWorkerMessage(event: MessageEvent): void {
     const { type } = event.data;
 
     switch (type) {
@@ -122,15 +122,15 @@ export abstract class BaseTask {
         console.warn(`Worker fell back to CPU delegate: ${msg}`);
         this.currentDelegate = 'CPU';
         this.hadDelegateFallback = true;
-        const delSelect = document.getElementById('delegate-select') as HTMLSelectElement;
-        if (delSelect) delSelect.value = 'CPU';
+        const delSelect = document.getElementById('delegate-select');
+        if (delSelect instanceof HTMLSelectElement) delSelect.value = 'CPU';
         this.renderFallbackWarning(msg);
         break;
 
       case 'ERROR':
       case 'DETECT_ERROR':
       case 'CLASSIFY_ERROR':
-        if (this.initQueue.length > 0) {
+        if (this.initQueue.length > 0 && (!event.data.requestType || event.data.requestType === 'INIT')) {
           this.initQueue.shift();
         }
         console.error('Worker error:', event.data.error);
@@ -142,7 +142,7 @@ export abstract class BaseTask {
     }
   }
 
-  protected handleLoadProgress(data: any) {
+  protected handleLoadProgress(data: any): void {
     const { progress, loaded, total } = data;
     if (progress !== undefined) {
       this.modelSelector?.showProgress(progress * 100, 100);
@@ -153,7 +153,7 @@ export abstract class BaseTask {
     }
   }
 
-  protected handleInitDone(data?: any) {
+  protected handleInitDone(data?: any): void {
     let loadedModel = data?.modelName;
     if (loadedModel === undefined) {
       loadedModel = this.initQueue.length > 0 ? this.initQueue[0] : this.currentModel;
@@ -180,9 +180,9 @@ export abstract class BaseTask {
     }
   }
 
-  protected setupDelegateSelect() {
-    const delegateSelect = document.getElementById('delegate-select') as HTMLSelectElement;
-    if (delegateSelect) {
+  protected setupDelegateSelect(): void {
+    const delegateSelect = document.getElementById('delegate-select');
+    if (delegateSelect instanceof HTMLSelectElement) {
       delegateSelect.addEventListener('change', async () => {
         this.currentDelegate = delegateSelect.value as 'GPU' | 'CPU';
         // Only reload a model that was already requested; never start a
@@ -193,7 +193,7 @@ export abstract class BaseTask {
     }
   }
 
-  protected setupUI() {
+  protected setupUI(): void {
     this.modelSelector = new ModelSelector(
       'model-selector-container',
       Object.keys(this.models).map((name) => ({
@@ -246,7 +246,7 @@ export abstract class BaseTask {
    * Shows the load phase over the viewport (blocking interaction), or removes
    * the overlay (`null`).
    */
-  protected setLoadingOverlay(phase: LoadPhase | null) {
+  protected setLoadingOverlay(phase: LoadPhase | null): void {
     const viewport = document.querySelector<HTMLElement>('.viewport');
     if (!viewport) return;
     viewport.classList.toggle('loading-model', phase !== null);
@@ -287,7 +287,7 @@ export abstract class BaseTask {
     return this.getWorkerInitParams();
   }
 
-  protected updateStatus(msg: string) {
+  protected updateStatus(msg: string): void {
     const el = document.getElementById('status-message');
     if (el) el.innerText = msg;
     this.inferenceTimer.syncStatusVisibility(msg);
@@ -302,7 +302,7 @@ export abstract class BaseTask {
    * with the model and delegate that produced it (what the worker has loaded,
    * not what is currently selected). A no-op for real users.
    */
-  protected publishTestResult(task: string, buildPayload: () => Record<string, unknown>) {
+  protected publishTestResult(task: string, buildPayload: () => Record<string, unknown>): void {
     publishTestResult(task, () => ({
       model: this.loadedModel ?? null,
       delegate: this.loadedDelegate ?? null,
@@ -310,7 +310,7 @@ export abstract class BaseTask {
     }));
   }
 
-  public cleanup() {
+  public cleanup(): void {
     this.inferenceTimer.cleanup();
     if (this.worker) {
       this.worker.postMessage({ type: 'CLEANUP' });
@@ -321,7 +321,7 @@ export abstract class BaseTask {
     this.isWorkerReady = false;
   }
 
-  protected renderFallbackWarning(msg: string) {
+  protected renderFallbackWarning(msg: string): void {
     let warningEl = document.getElementById('fallback-warning');
     if (!warningEl) {
       const statusGroup = document.querySelector('.status-group');

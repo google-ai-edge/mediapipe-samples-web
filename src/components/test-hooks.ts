@@ -45,10 +45,8 @@ interface TestResultStore {
 /** How many recent results are kept per task. */
 const HISTORY_LIMIT = 100;
 
-declare global {
-  interface Window {
-    __mpTestResults?: TestResultStore;
-  }
+declare interface WindowWithTestResults extends Window {
+  __mpTestResults?: TestResultStore;
 }
 
 /** Whether result summaries are collected (only under browser automation). */
@@ -112,7 +110,8 @@ export function summarizeLandmarks(
  */
 export function publishTestResult(task: string, buildPayload: () => Record<string, unknown>): void {
   if (!isTestHookEnabled()) return;
-  const store = (window.__mpTestResults ??= { seq: 0, results: {}, history: {} });
+  const win = window as WindowWithTestResults;
+  const store = (win.__mpTestResults ??= { seq: 0, results: {}, history: {} });
   store.seq += 1;
   const record: TestResultRecord = { seq: store.seq, timestampMs: Date.now(), task };
   try {

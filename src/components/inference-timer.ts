@@ -116,7 +116,7 @@ export class InferenceTimer {
     }
   }
 
-  public mount() {
+  public mount(): void {
     const statusGroup = document.querySelector('.status-group');
     if (!statusGroup) return;
 
@@ -197,11 +197,11 @@ export class InferenceTimer {
       statusGroup.appendChild(container);
     }
 
-    this.canvas = container.querySelector('#inference-history-canvas') as HTMLCanvasElement | null;
-    this.gpuAvgEl = container.querySelector('#inference-gpu-avg') as HTMLElement | null;
-    this.cpuAvgEl = container.querySelector('#inference-cpu-avg') as HTMLElement | null;
-    this.seriesAAvgEl = container.querySelector('#inference-series-a-avg') as HTMLElement | null;
-    this.seriesBAvgEl = container.querySelector('#inference-series-b-avg') as HTMLElement | null;
+    this.canvas = container.querySelector<HTMLCanvasElement>('#inference-history-canvas');
+    this.gpuAvgEl = container.querySelector<HTMLElement>('#inference-gpu-avg');
+    this.cpuAvgEl = container.querySelector<HTMLElement>('#inference-cpu-avg');
+    this.seriesAAvgEl = container.querySelector<HTMLElement>('#inference-series-a-avg');
+    this.seriesBAvgEl = container.querySelector<HTMLElement>('#inference-series-b-avg');
 
     this.drawGraph();
     this.updateDelegateSummaries();
@@ -211,7 +211,7 @@ export class InferenceTimer {
    * Keeps #status-message accessible in the DOM for tests/screen-readers while showing
    * loading/error states in the Inference Time badge until inference time is available.
    */
-  public syncStatusVisibility(msg: string, state?: string) {
+  public syncStatusVisibility(msg: string, state?: string): void {
     const statusEl = document.getElementById('status-message');
 
     if (!this.valueBadgeEl || !this.valueBadgeEl.isConnected) {
@@ -219,7 +219,7 @@ export class InferenceTimer {
     }
     if (!this.valueBadgeEl) return;
 
-    const isError = state === 'error' || /^error\b/i.test(msg.trim()) || msg.toLowerCase().includes('failed');
+    const isError = state === 'error' || /\berror\b/i.test(msg) || msg.toLowerCase().includes('failed');
     const isIdleOrReady =
       state === 'idle' ||
       state === 'ready' ||
@@ -253,7 +253,7 @@ export class InferenceTimer {
     }
   }
 
-  public setStatus(stateOrMsg: string, message?: string) {
+  public setStatus(stateOrMsg: string, message?: string): void {
     const msg = message !== undefined ? message : stateOrMsg;
     const state = message !== undefined ? stateOrMsg : undefined;
     const statusEl = document.getElementById('status-message');
@@ -267,7 +267,7 @@ export class InferenceTimer {
    * Resets the short-term rolling average window (e.g. when switching between CPU and GPU)
    * while preserving cumulative CPU/GPU averages and graph history since page load.
    */
-  public resetRollingWindow() {
+  public resetRollingWindow(): void {
     this.rollingSamples = [];
     this.lastTextUpdateMs = 0;
     if (this.pendingUpdateTimer !== undefined) {
@@ -373,7 +373,7 @@ export class InferenceTimer {
     return this.lastDisplayedAvg;
   }
 
-  public record(time: number, delegate: 'CPU' | 'GPU'): number;
+  public record(time: number, delegate?: 'CPU' | 'GPU'): number;
   public record(timeA: number, timeB: number): number;
   public record(timeOrA: number, delegateOrB: 'CPU' | 'GPU' | number = 'GPU'): number {
     if (this.mode === 'dual' && typeof delegateOrB === 'number') {
@@ -391,8 +391,7 @@ export class InferenceTimer {
     const stats = getRouteStats();
 
     if (stats.history.length > 0 && stats.history[stats.history.length - 1].delegate !== delegate) {
-      this.rollingSamples = [];
-      this.lastTextUpdateMs = 0;
+      this.resetRollingWindow();
     }
 
     this.rollingSamples.push(timeOrA);
@@ -441,7 +440,7 @@ export class InferenceTimer {
     return this.lastDisplayedAvg;
   }
 
-  public cleanup() {
+  public cleanup(): void {
     if (this.pendingUpdateTimer !== undefined) {
       window.clearTimeout(this.pendingUpdateTimer);
       this.pendingUpdateTimer = undefined;
@@ -454,7 +453,11 @@ export class InferenceTimer {
     return sum / this.rollingSamples.length;
   }
 
-  private applyTextUpdate(avg: number) {
+  private applyTextUpdate(avg: number): void {
+    if (this.pendingUpdateTimer !== undefined) {
+      window.clearTimeout(this.pendingUpdateTimer);
+      this.pendingUpdateTimer = undefined;
+    }
     this.lastDisplayedAvg = avg;
     const statusEl = document.getElementById('status-message');
     if (statusEl && statusEl.classList.contains('status-error')) {

@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { TextClassifier } from '@mediapipe/tasks-text';
+import { TextClassifier, FilesetResolver } from '@mediapipe/tasks-text';
 import { BaseWorker } from './base-worker';
 
 class TextClassifierWorker extends BaseWorker<TextClassifier> {
   protected async initializeTask(): Promise<void> {
-    const text = await this.getTextFileset();
+    const text = await this.createFileset((basePath, isModule) => FilesetResolver.forTextTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await TextClassifier.createFromOptions(text, {

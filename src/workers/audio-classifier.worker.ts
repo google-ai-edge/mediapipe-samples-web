@@ -14,12 +14,14 @@
  * limitations under the License.
  */
 
-import { AudioClassifier, AudioClassifierResult } from '@mediapipe/tasks-audio';
+import { AudioClassifier, AudioClassifierResult, FilesetResolver } from '@mediapipe/tasks-audio';
 import { BaseWorker } from './base-worker';
 
 class AudioClassifierWorker extends BaseWorker<AudioClassifier> {
   protected async initializeTask(): Promise<void> {
-    const audioFileset = await this.getAudioFileset();
+    const audioFileset = await this.createFileset((basePath, isModule) =>
+      FilesetResolver.forAudioTasks(basePath, isModule)
+    );
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await AudioClassifier.createFromOptions(audioFileset, {

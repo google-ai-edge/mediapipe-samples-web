@@ -53,7 +53,7 @@ export class ViewToggle {
     this.render();
   }
 
-  private render() {
+  private render(): void {
     const containerClass = this.customStyle === 'tabs' ? 'tabs-container' : 'view-tabs';
     const buttonClass = this.customStyle === 'tabs' ? 'tab-button' : 'view-tab';
 
@@ -83,14 +83,14 @@ export class ViewToggle {
     });
   }
 
-  public setActive(value: string) {
+  public setActive(value: string): void {
     const isSame = this.activeValue === value;
     this.activeValue = value;
 
     const buttonClass = this.customStyle === 'tabs' ? '.tab-button' : '.view-tab';
-    const buttons = this.container.querySelectorAll(buttonClass);
+    const buttons = this.container.querySelectorAll<HTMLElement>(buttonClass);
     buttons.forEach((btn) => {
-      if ((btn as HTMLElement).dataset.value === value) {
+      if (btn.dataset.value === value) {
         btn.classList.add('active');
       } else {
         btn.classList.remove('active');

@@ -11,11 +11,12 @@
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
- *limitations under the License.
+ * limitations under the License.
  */
 
-import { FilesetResolver } from '@mediapipe/tasks-vision';
 import { openModelStream, trackProgress, type ModelStream } from '../components/model-cache';
+
+const SAFE_JS_MODULE_PATH_RE = /\.m?js(?:[?#]|$)/i;
 
 export abstract class BaseWorker<T> {
   protected taskInstance: T | undefined;
@@ -23,9 +24,19 @@ export abstract class BaseWorker<T> {
   protected currentOptions: any = {};
   protected basePath = '/';
   protected isProcessing = false;
+  private messageQueue: MessageEvent[] = [];
+
+  protected static resolveSameOriginJsPath(basePath: string, fileName: string): string {
+    const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+    const url = new URL(`${normalizedBase}${fileName}`, self.location.origin);
+    if (url.origin !== self.location.origin || !SAFE_JS_MODULE_PATH_RE.test(url.pathname)) {
+      throw new Error(`Invalid module path: ${url.href}`);
+    }
+    return url.href;
+  }
 
   protected static async loadWasmModule(basePath: string, fileName: string): Promise<any> {
-    const url = `${basePath}/${fileName}`;
+    const url = BaseWorker.resolveSameOriginJsPath(basePath, fileName);
 
     const module = await import(/* @vite-ignore */ url);
     const ModuleFactory = module.default;
@@ -40,16 +51,29 @@ export abstract class BaseWorker<T> {
   }
 
   constructor() {
-    self.onmessage = this.handleMessage.bind(this);
+    self.onmessage = (event: MessageEvent) => this.enqueueMessage(event);
   }
 
-  protected async handleMessage(event: MessageEvent) {
-    const { type } = event.data;
+  private enqueueMessage(event: MessageEvent): void {
+    this.messageQueue.push(event);
+    if (this.isProcessing) return;
+    void this.drainQueue();
+  }
 
-    while (this.isProcessing) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+  private async drainQueue(): Promise<void> {
     this.isProcessing = true;
+    try {
+      while (this.messageQueue.length > 0) {
+        const next = this.messageQueue.shift()!;
+        await this.handleMessage(next);
+      }
+    } finally {
+      this.isProcessing = false;
+    }
+  }
+
+  protected async handleMessage(event: MessageEvent): Promise<void> {
+    const { type } = event.data;
 
     try {
       if (type === 'INIT') {
@@ -78,13 +102,11 @@ export abstract class BaseWorker<T> {
       }
     } catch (error: any) {
       console.error('Worker Error:', error);
-      self.postMessage({ type: 'ERROR', error: error?.message || String(error) });
-    } finally {
-      this.isProcessing = false;
+      self.postMessage({ type: 'ERROR', requestType: type, error: error?.message || String(error) });
     }
   }
 
-  private async initializeBase(data: any) {
+  private async initializeBase(data: any): Promise<void> {
     if (this.isInitializing) return;
     this.isInitializing = true;
 
@@ -116,6 +138,8 @@ export abstract class BaseWorker<T> {
   }
 
   private diagnoseWebGLFailure(): { reason: string; advice: string } {
+    let gl2: RenderingContext | null = null;
+    let gl1: RenderingContext | null = null;
     try {
       if (typeof OffscreenCanvas === 'undefined') {
         return {
@@ -124,9 +148,9 @@ export abstract class BaseWorker<T> {
         };
       }
       const testCanvas = new OffscreenCanvas(1, 1);
-      const gl2 = testCanvas.getContext('webgl2') as WebGL2RenderingContext | null;
-      if (!gl2) {
-        const gl1 = testCanvas.getContext('webgl');
+      gl2 = testCanvas.getContext('webgl2');
+      if (typeof WebGL2RenderingContext === 'undefined' || !(gl2 instanceof WebGL2RenderingContext)) {
+        gl1 = testCanvas.getContext('webgl');
         if (!gl1) {
           return {
             reason: 'WebGL disabled',
@@ -149,8 +173,8 @@ export abstract class BaseWorker<T> {
 
       const debugInfo = gl2.getExtension('WEBGL_debug_renderer_info');
       if (debugInfo) {
-        const rawParam = gl2.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '';
-        const renderer = rawParam.toString().toLowerCase();
+        const rawParam = gl2.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) ?? '';
+        const renderer = String(rawParam).toLowerCase();
         if (renderer.includes('swiftshader') || renderer.includes('software')) {
           return {
             reason: 'Software WebGL renderer',
@@ -158,7 +182,12 @@ export abstract class BaseWorker<T> {
           };
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      // Best-effort WebGL capability probe; fall back to generic diagnostics.
+    } finally {
+      (gl2 as WebGL2RenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext();
+      (gl1 as WebGLRenderingContext | null)?.getExtension('WEBGL_lose_context')?.loseContext();
+    }
 
     return {
       reason: 'GPU graph initialization failed',
@@ -173,7 +202,7 @@ export abstract class BaseWorker<T> {
    * downloaded once and then reused by every task.
    */
   protected async openModelStream(): Promise<ModelStream> {
-    const onProgress = (loaded: number, total: number) => {
+    const onProgress = (loaded: number, total: number): void => {
       self.postMessage({ type: 'LOAD_PROGRESS', loaded, total });
     };
 
@@ -208,23 +237,11 @@ export abstract class BaseWorker<T> {
     return new URL(`${formattedBasePath}wasm`, self.location.origin).href.replace(/\/$/, '');
   }
 
-  protected async getVisionFileset() {
-    const wasmPath = this.getWasmPath();
-    const fileset = await FilesetResolver.forVisionTasks(wasmPath, true);
-    fileset.wasmLoaderPath = `${fileset.wasmLoaderPath}?cb=${Date.now()}`; // Force reload
-    return fileset;
-  }
-
-  protected async getAudioFileset() {
-    const wasmPath = this.getWasmPath();
-    const fileset = await FilesetResolver.forAudioTasks(wasmPath, true);
-    fileset.wasmLoaderPath = `${fileset.wasmLoaderPath}?cb=${Date.now()}`; // Force reload
-    return fileset;
-  }
-
-  protected async getTextFileset() {
-    const wasmPath = this.getWasmPath();
-    const fileset = await FilesetResolver.forTextTasks(wasmPath, true);
+  /** Resolves the task's Wasm fileset using its package-specific `FilesetResolver`. */
+  protected async createFileset<F extends { wasmLoaderPath: string }>(
+    resolver: (basePath: string, isModule?: boolean) => Promise<F>
+  ): Promise<F> {
+    const fileset = await resolver(this.getWasmPath(), true);
     fileset.wasmLoaderPath = `${fileset.wasmLoaderPath}?cb=${Date.now()}`; // Force reload
     return fileset;
   }

@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { ObjectDetector, Detection } from '@mediapipe/tasks-vision';
+import { ObjectDetector, Detection, FilesetResolver } from '@mediapipe/tasks-vision';
 import { BaseWorker } from './base-worker';
 
 class ObjectDetectionWorker extends BaseWorker<ObjectDetector> {
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await ObjectDetector.createFromOptions(vision, {

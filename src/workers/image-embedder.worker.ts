@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { ImageEmbedder, ImageEmbedderResult } from '@mediapipe/tasks-vision';
+import { ImageEmbedder, ImageEmbedderResult, FilesetResolver } from '@mediapipe/tasks-vision';
 import { BaseWorker } from './base-worker';
 
 class ImageEmbedderWorker extends BaseWorker<ImageEmbedder> {
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await ImageEmbedder.createFromOptions(vision, {

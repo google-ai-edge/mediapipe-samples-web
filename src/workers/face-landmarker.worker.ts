@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-import { FaceLandmarker, FaceLandmarkerResult } from '@mediapipe/tasks-vision';
+import { FaceLandmarker, FaceLandmarkerResult, FilesetResolver } from '@mediapipe/tasks-vision';
 
 import { BaseWorker } from './base-worker';
 
 class FaceLandmarkerWorker extends BaseWorker<FaceLandmarker> {
   protected async initializeTask(): Promise<void> {
-    const vision = await this.getVisionFileset();
+    const vision = await this.createFileset((basePath, isModule) => FilesetResolver.forVisionTasks(basePath, isModule));
     const modelBuffer = await this.loadModelAsset();
 
     this.taskInstance = await FaceLandmarker.createFromOptions(vision, {

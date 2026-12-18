@@ -192,11 +192,13 @@ function contentLength(response: Response): number {
 async function fetchFromNetwork(url: string): Promise<Response> {
   const response = await fetch(url);
   if (!response.ok || !response.body) {
+    void response.body?.cancel();
     throw new Error(`Failed to download model (HTTP ${response.status}) from ${url}`);
   }
   // Guard against SPA fallbacks / error pages served with a 200 status: the
   // wasm would otherwise try to parse an HTML document as a model.
   if ((response.headers.get('content-type') || '').includes('text/html')) {
+    void response.body.cancel();
     throw new Error(`Expected a model file but received an HTML page from ${url}`);
   }
   return response;
