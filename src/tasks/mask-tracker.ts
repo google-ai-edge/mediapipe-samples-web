@@ -15,6 +15,7 @@
  */
 
 import { BaseTask, type BaseTaskOptions } from '../components/base-task';
+import { getKnownModelSize } from '../components/model-cache';
 import { ViewToggle } from '../components/view-toggle';
 import type { ModelSelectorConfig } from '../components/model-selector';
 import type {
@@ -1155,18 +1156,16 @@ class MaskTrackerTask extends BaseTask {
   protected override async initializeTask(): Promise<void> {
     this.hasEnteredInitStage = false;
     await super.initializeTask();
-    this.setViewportLoadingText('Loading Model...');
+    const phase = this.modelSelector?.getPhase() ?? 'initializing';
+    this.setViewportLoadingText(phase === 'downloading' ? 'Loading Model...' : 'Initializing Task...');
   }
 
   protected override handleLoadProgress(data: any): void {
     if (this.hasEnteredInitStage) return;
-    const knownSizes: Record<string, number> = {
-      'EdgeTAM S512 FP16': 36718440,
-      'EdgeTAM S256 FP16': 34475304,
-    };
     const loaded: number = data.loaded ?? 0;
     let total: number = data.total ?? 0;
-    const knownTotal = knownSizes[this.currentModel];
+    const modelUrl = this.resolveModelUrl(this.currentModel);
+    const knownTotal = modelUrl ? getKnownModelSize(modelUrl) : undefined;
     if (knownTotal && (total <= 0 || loaded > total)) {
       total = knownTotal;
     }
@@ -1187,6 +1186,8 @@ class MaskTrackerTask extends BaseTask {
 
   protected override handleInitDone(data?: any): void {
     this.hasEnteredInitStage = false;
+    const viewport = this.container.querySelector('.viewport') || document.querySelector('.viewport');
+    viewport?.classList.remove('initializing-task');
     this.setViewportLoadingText(null);
     super.handleInitDone(data);
     this.clearLocalTrackingState();
