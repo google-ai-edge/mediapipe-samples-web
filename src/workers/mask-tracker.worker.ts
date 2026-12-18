@@ -56,8 +56,10 @@ class MaskTrackerWorker extends BaseWorker<MaskTracker> {
   }
 
   private async resolveMaskTrackerFileset(): Promise<{ wasmLoaderPath: string; wasmBinaryPath: string }> {
-    // Use the official FilesetResolver.forMaskTracker() shipped in @mediapipe/tasks-vision@1.5.0.
-    const base = await FilesetResolver.forMaskTracker(this.getWasmPath(), true);
+    // Use the official FilesetResolver.forMaskTracker() shipped in @mediapipe/tasks-vision@1.5.0. Unlike the
+    // other filesets, it has no CDN default, so load the copy served from `<BASE_URL>wasm/` (see copy-wasm.js).
+    const wasmPath = new URL('wasm', new URL(import.meta.env.BASE_URL, self.location.origin)).href;
+    const base = await FilesetResolver.forMaskTracker(wasmPath, true);
     return {
       wasmLoaderPath: base.wasmLoaderPath,
       wasmBinaryPath: base.wasmBinaryPath,
