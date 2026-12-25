@@ -275,6 +275,34 @@ test.describe('Text to Speech Task', () => {
 });
 
 test.describe('Text to Speech Interactive Flows', () => {
+  test('should skip the GPU delegate without a hardware WebGPU adapter, also when GPU is selected again', async ({
+    page,
+  }) => {
+    const gpuFailures: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.text().includes('GPU delegate initialization failed')) gpuFailures.push(msg.text());
+    });
+    // A placeholder model is enough: the GPU attempt must fail before the SDK opens it.
+    await page.route('**/kokoro_int8_gpu_fp16.litertlm*', (route) =>
+      route.fulfill({ body: Buffer.alloc(4096), headers: { 'access-control-allow-origin': '*' } })
+    );
+
+    await page.goto('/#/audio/text_to_speech');
+    const delegateSelect = page.locator('#delegate-select');
+    const loadBtn = page.locator('#model-selector-container-standard-load-btn');
+    await expect(delegateSelect).toHaveValue('GPU');
+    await loadBtn.click();
+
+    for (const attempt of [1, 2]) {
+      if (attempt > 1) await delegateSelect.selectOption('GPU');
+      await expect.poll(() => gpuFailures.length, { timeout: 30000 }).toBe(attempt);
+      expect(gpuFailures[attempt - 1]).toContain('No hardware WebGPU adapter available');
+      await expect(delegateSelect).toHaveValue('CPU');
+      // The CPU load that follows settles (here with an error, because the model is a placeholder).
+      await expect(loadBtn).toHaveText('Initialize', { timeout: 30000 });
+    }
+  });
+
   test('should download the selected model and auto-stream the clicked sentence on pre-load click', async ({
     page,
   }) => {

@@ -34,6 +34,14 @@ import { installLitertLmFileNameWorkaround, litertLmFileNameFor } from './litert
  *   SYNTHESIS_ERROR { requestId, error }
  */
 
+/** Mirrors the adapter check TextToSpeech runs internally without reporting its result. */
+async function hasHardwareWebGpu(): Promise<boolean> {
+  const adapter = await (navigator as any).gpu?.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter || adapter.isFallbackAdapter) return false;
+  const { vendor = '', architecture = '', description = '' } = adapter.info ?? {};
+  return !/swiftshader|llvmpipe|software|lavapipe/i.test(`${vendor} ${architecture} ${description}`);
+}
+
 class TextToSpeechWorker extends BaseWorker<TextToSpeech> {
   private voices: VoiceInfo[] = [];
   private activeStream: TextToSpeechStream | undefined;
@@ -81,6 +89,12 @@ class TextToSpeechWorker extends BaseWorker<TextToSpeech> {
   }
 
   protected async initializeTask(): Promise<void> {
+    // Without a hardware adapter the GPU delegate crashes inside Wasm. If that
+    // happens on an instance the SDK recycled from a previous load, the SDK
+    // recycles it again and the CPU fallback hangs on it, so fail before that.
+    if (this.currentOptions.delegate === 'GPU' && !(await hasHardwareWebGpu())) {
+      throw new Error('No hardware WebGPU adapter available');
+    }
     const audioFileset = await this.createFileset((basePath, isModule) =>
       FilesetResolver.forAudioTasks(basePath, isModule)
     );
